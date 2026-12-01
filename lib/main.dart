@@ -1,24 +1,22 @@
-import 'package:blackjack/logic/table.dart';
+import 'package:blackjack/firebase_options.dart';
+import 'package:blackjack/screens/auth_gate.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
-
-// ---------------------------------------------------------------------------
-// App
-// ---------------------------------------------------------------------------
-
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(
     MaterialApp(
-      home: Scaffold(
-        // appBar: PreferredSize(
-        //   preferredSize: Size.fromHeight(56),
-        //   child: AppBar(
-        //     title: Text("Blackjack Strategy & Card Counting Trainer"),
-        //     backgroundColor: Colors.blue,
-        //   ),
-        // ),
-        body: BlackjackTable(),
+      title: 'Blackjack Trainer',
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF0F5530),
+          brightness: Brightness.dark,
+        ),
+        useMaterial3: true,
       ),
+      home: const AuthGate(),
     ),
   );
 }

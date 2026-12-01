@@ -1,0 +1,1 @@
+enum PlayMode { training, arcade }

@@ -1,6 +1,12 @@
-import 'package:blackjack/logic/card.dart';
-import 'package:blackjack/logic/shoe.dart';
 import 'package:blackjack/logic/UI.dart';
+import 'package:blackjack/logic/card.dart';
+import 'package:blackjack/logic/grader.dart';
+import 'package:blackjack/logic/shoe.dart';
+import 'package:blackjack/models/decision_record.dart';
+import 'package:blackjack/models/play_mode.dart';
+import 'package:blackjack/screens/arcade_results_screen.dart';
+import 'package:blackjack/services/auth_service.dart';
+import 'package:blackjack/services/user_repository.dart';
 import 'package:flutter/material.dart';
 
 /// betting     -> choosing a bet, waiting to press Deal
@@ -12,7 +18,9 @@ import 'package:flutter/material.dart';
 enum GamePhase { betting, insurance, playerTurn, dealerTurn, gameOver }
 
 class BlackjackTable extends StatefulWidget {
-  const BlackjackTable({super.key});
+  const BlackjackTable({super.key, required this.mode});
+
+  final PlayMode mode;
 
   @override
   State<BlackjackTable> createState() => _BlackjackTableState();
@@ -21,7 +29,10 @@ class BlackjackTable extends StatefulWidget {
 class _BlackjackTableState extends State<BlackjackTable> {
   static const double startingBankroll = 100;
   static const int minBet = 1;
-  static const int maxHandsFromSplits = 4; // cap re-splitting
+  static const int maxHandsFromSplits = 4;
+
+  final _auth = AuthService();
+  final _users = UserRepository();
 
   Shoe shoe = Shoe(numDecks: 6);
 
@@ -29,16 +40,21 @@ class _BlackjackTableState extends State<BlackjackTable> {
   int activeHandIndex = 0;
   List<PlayingCard> dealerHand = [];
 
-  /// Fractional so half-unit insurance and 3:2 blackjack payouts on odd
-  /// bets are exact; bets themselves stay in whole units.
   double bankroll = startingBankroll;
-  int currentBet = minBet; // adjustable while phase == betting
+  int currentBet = minBet;
 
   GamePhase phase = GamePhase.betting;
   String message = 'Place your bet and press Deal.';
 
-  /// The hand currently awaiting a decision, or null if none (not the
-  /// player's turn, or no hands yet).
+  final List<DecisionRecord> _arcadeDecisions = [];
+  DateTime _arcadeStartedAt = DateTime.now();
+  int _arcadeHandsPlayed = 0;
+  bool _endingArcade = false;
+  bool _profileLoaded = false;
+
+  bool get _isArcade => widget.mode == PlayMode.arcade;
+  bool get _isTraining => widget.mode == PlayMode.training;
+
   PlayerHand? get _activeHand {
     if (phase != GamePhase.playerTurn) return null;
     if (activeHandIndex < 0 || activeHandIndex >= playerHands.length) {
@@ -47,7 +63,62 @@ class _BlackjackTableState extends State<BlackjackTable> {
     return playerHands[activeHandIndex];
   }
 
-  // --- Betting -------------------------------------------------------
+  @override
+  void initState() {
+    super.initState();
+    _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      setState(() => _profileLoaded = true);
+      return;
+    }
+    try {
+      final profile = await _users.ensureProfile(
+        uid: user.uid,
+        email: user.email ?? '',
+      );
+      if (!mounted) return;
+      setState(() {
+        bankroll = profile.bankroll < minBet
+            ? startingBankroll
+            : profile.bankroll;
+        if (currentBet > bankroll) currentBet = bankroll.floor().clamp(minBet, bankroll.floor());
+        _profileLoaded = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _profileLoaded = true);
+    }
+  }
+
+  Future<void> _persistBankroll() async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    try {
+      await _users.updateBankroll(uid, bankroll);
+    } catch (_) {}
+  }
+
+  Future<void> _bumpTraining({
+    int handsPlayed = 0,
+    int hintsUsed = 0,
+    int insuranceDecisions = 0,
+  }) async {
+    if (!_isTraining) return;
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    try {
+      await _users.bumpTrainingStats(
+        uid,
+        handsPlayed: handsPlayed,
+        hintsUsed: hintsUsed,
+        insuranceDecisions: insuranceDecisions,
+      );
+    } catch (_) {}
+  }
 
   void _increaseBet() {
     if (phase != GamePhase.betting) return;
@@ -63,14 +134,21 @@ class _BlackjackTableState extends State<BlackjackTable> {
     }
   }
 
-  // --- Round flow ------------------------------------------------------
-
   void _deal() {
     if (phase != GamePhase.betting) return;
     if (bankroll < currentBet || bankroll < minBet) return;
 
     if (shoe.needsReshuffle()) {
+      if (_isArcade && _arcadeHandsPlayed > 0) {
+        _endArcadeShoe();
+        return;
+      }
       shoe.reshuffle();
+      if (_isArcade) {
+        _arcadeDecisions.clear();
+        _arcadeHandsPlayed = 0;
+        _arcadeStartedAt = DateTime.now();
+      }
     }
 
     setState(() {
@@ -82,8 +160,6 @@ class _BlackjackTableState extends State<BlackjackTable> {
       activeHandIndex = 0;
       dealerHand = [shoe.drawCard(), shoe.drawCard()];
 
-      // With an Ace showing, insurance is offered before the dealer peeks,
-      // so neither side's blackjack is resolved yet.
       if (dealerHand[0].rank == Rank.ace) {
         phase = GamePhase.insurance;
         message =
@@ -95,8 +171,6 @@ class _BlackjackTableState extends State<BlackjackTable> {
       phase = GamePhase.playerTurn;
       message = 'Your move — Hit, Stand, Double, or Split.';
 
-      // A natural blackjack (either side) ends the round immediately,
-      // without the dealer drawing further cards.
       if (playerHands[0].total == 21 || handValue(dealerHand) == 21) {
         playerHands[0].finished = true;
         _finishRound();
@@ -104,19 +178,56 @@ class _BlackjackTableState extends State<BlackjackTable> {
     });
   }
 
-  /// Insurance matches the original wager, paying 2:1 if the dealer has
-  /// blackjack.
   double get _insuranceCost =>
       playerHands.isEmpty ? 0 : playerHands[0].wager.toDouble();
 
   bool get _canInsure =>
       phase == GamePhase.insurance && bankroll >= _insuranceCost;
 
-  /// Settles the insurance decision, then has the dealer peek: a dealer
-  /// or player blackjack ends the round, otherwise play continues.
+  void _recordArcadeAction(String playerAction, {PlayerHand? hand}) {
+    if (!_isArcade || dealerHand.isEmpty) return;
+    if (playerAction == 'INS' || playerAction == 'NO_INS') {
+      final correct = correctInsuranceAction();
+      _arcadeDecisions.add(
+        DecisionRecord(
+          handKey: 'INS',
+          dealerUpcard: 'A',
+          playerAction: playerAction,
+          correctAction: correct,
+          isCorrect: playerAction == correct,
+          trueCountAtDecision: shoe.trueCount,
+        ),
+      );
+      return;
+    }
+    final active = hand ?? _activeHand;
+    if (active == null) return;
+    final canDoubleNow =
+        active.cards.length == 2 && bankroll >= active.wager;
+    final chart = correctActionFor(active, dealerHand[0]);
+    final expected = resolvePlayableAction(chart, canDouble: canDoubleNow);
+    _arcadeDecisions.add(
+      DecisionRecord(
+        handKey: handKeyFor(active),
+        dealerUpcard: dealerKeyFor(dealerHand[0]),
+        playerAction: playerAction,
+        correctAction: expected,
+        isCorrect: isPlayerActionCorrect(
+          playerAction: playerAction,
+          chartCode: chart,
+          canDouble: canDoubleNow,
+        ),
+        trueCountAtDecision: shoe.trueCount,
+      ),
+    );
+  }
+
   void _resolveInsurance({required bool take}) {
     if (phase != GamePhase.insurance) return;
     if (take && !_canInsure) return;
+
+    _recordArcadeAction(take ? 'INS' : 'NO_INS');
+    _bumpTraining(insuranceDecisions: 1);
 
     setState(() {
       final cost = _insuranceCost;
@@ -147,6 +258,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
   void _hit() {
     final hand = _activeHand;
     if (hand == null) return;
+    _recordArcadeAction('H', hand: hand);
     setState(() {
       hand.cards.add(shoe.drawCard());
       if (hand.total >= 21) {
@@ -160,6 +272,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
   void _stand() {
     final hand = _activeHand;
     if (hand == null) return;
+    _recordArcadeAction('S', hand: hand);
     setState(() {
       hand.finished = true;
       _advanceOrGoToDealer();
@@ -167,14 +280,12 @@ class _BlackjackTableState extends State<BlackjackTable> {
     if (phase == GamePhase.dealerTurn) _playDealer();
   }
 
-  /// Double down: only on the initial two cards, and only if bankroll
-  /// can cover matching that hand's wager. Draws exactly one card, then
-  /// forces that hand to stand.
   void _double() {
     final hand = _activeHand;
     if (hand == null) return;
     if (hand.cards.length != 2 || bankroll < hand.wager) return;
 
+    _recordArcadeAction('D', hand: hand);
     setState(() {
       bankroll -= hand.wager;
       hand.wager *= 2;
@@ -185,11 +296,6 @@ class _BlackjackTableState extends State<BlackjackTable> {
     if (phase == GamePhase.dealerTurn) _playDealer();
   }
 
-  /// Split: only on an initial pair of matching *value* (so K-Q, 10-J,
-  /// etc. all qualify, not just identical ranks), only if bankroll can
-  /// cover matching the wager for the new hand, and capped at
-  /// [maxHandsFromSplits] hands. Split hands, aces included, play on
-  /// normally; any that reach 21 stand automatically.
   void _split() {
     final hand = _activeHand;
     if (hand == null) return;
@@ -201,6 +307,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
         playerHands.length < maxHandsFromSplits;
     if (!canSplit) return;
 
+    _recordArcadeAction('SPLIT', hand: hand);
     setState(() {
       final wager = hand.wager;
       bankroll -= wager;
@@ -225,8 +332,6 @@ class _BlackjackTableState extends State<BlackjackTable> {
     });
     if (phase == GamePhase.dealerTurn) _playDealer();
   }
-
-  // --- Hint ----------------------------------------------------------
 
   String _actionText(String code, PlayerHand hand) {
     final canDoubleNow = hand.cards.length == 2 && bankroll >= hand.wager;
@@ -254,25 +359,17 @@ class _BlackjackTableState extends State<BlackjackTable> {
     }
   }
 
-  /// Full hint text for the active hand: flat basic strategy, overridden
-  /// by a count-based deviation when the current true count crosses that
-  /// deviation's index.
   String _basicStrategyHint(PlayerHand hand, PlayingCard dealerUpcard) {
-    final dealerKey = dealerUpcard.rank == Rank.ace
-        ? 'A'
-        : dealerUpcard.rank.blackjackValue.toString();
+    final dealerKey = dealerKeyFor(dealerUpcard);
     final tc = shoe.trueCount;
     final lines = <String>['True count: ${tc.toStringAsFixed(1)}'];
     var handled = false;
 
-    // --- Pairs -------------------------------------------------------
     if (hand.cards.length == 2 &&
         hand.cards[0].rank.blackjackValue ==
             hand.cards[1].rank.blackjackValue) {
       final pairValue = hand.cards[0].rank.blackjackValue;
 
-      // Ten-value pairs: flat basic strategy always says don't split, but
-      // the count-deviation chart adds a high-count split index.
       if (pairValue == 10) {
         final dev = findDeviation('PAIR10', dealerKey);
         if (dev != null && tc >= dev.threshold) {
@@ -306,13 +403,12 @@ class _BlackjackTableState extends State<BlackjackTable> {
             "now (not enough bankroll, or you've hit the split limit) — "
             "playing it as a regular hand instead:",
           );
-          handled = false; // fall through to normal hand evaluation below
+          handled = false;
         }
         if (canSplitNow) handled = true;
       }
     }
 
-    // --- Regular hand (no split, or split unavailable) ----------------
     if (!handled) {
       final total = hand.total;
       if (total > 21) {
@@ -382,8 +478,10 @@ class _BlackjackTableState extends State<BlackjackTable> {
     return _basicStrategyHint(hand, dealerHand[0]);
   }
 
-  /// Moves to the next unfinished player hand, or to the dealer's turn
-  /// if every hand is done. Must be called from inside setState().
+  void _onHintUsed() {
+    _bumpTraining(hintsUsed: 1);
+  }
+
   void _advanceOrGoToDealer() {
     var i = activeHandIndex + 1;
     while (i < playerHands.length && playerHands[i].finished) {
@@ -398,9 +496,6 @@ class _BlackjackTableState extends State<BlackjackTable> {
   }
 
   void _playDealer() {
-    // Only draw further cards if at least one player hand is still live —
-    // matches real table play, and avoids needlessly burning shoe cards
-    // (and skewing the count) when every hand has already busted.
     final anyLive = playerHands.any((h) => h.total <= 21);
     if (anyLive) {
       while (handValue(dealerHand) < 17) {
@@ -412,8 +507,6 @@ class _BlackjackTableState extends State<BlackjackTable> {
     });
   }
 
-  /// Settles every hand's bet against bankroll and figures out the next
-  /// phase. Must be called from inside setState().
   void _finishRound() {
     final dealerTotal = handValue(dealerHand);
     final dealerBlackjack = dealerHand.length == 2 && dealerTotal == 21;
@@ -423,8 +516,6 @@ class _BlackjackTableState extends State<BlackjackTable> {
     for (var i = 0; i < playerHands.length; i++) {
       final hand = playerHands[i];
       final playerTotal = hand.total;
-      // A 21 only counts as a paying "blackjack" on the original two cards
-      // when the hand was never split.
       final isNatural =
           onlyOneHand && hand.cards.length == 2 && playerTotal == 21;
       final label = playerHands.length > 1 ? 'Hand ${i + 1}: ' : '';
@@ -433,7 +524,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
         bankroll += hand.wager;
         lines.add('${label}Push — both blackjack.');
       } else if (isNatural) {
-        final winnings = hand.wager * 1.5; // pays 3:2
+        final winnings = hand.wager * 1.5;
         bankroll += hand.wager + winnings;
         lines.add('${label}Blackjack! +${formatUnits(winnings)}');
       } else if (dealerBlackjack) {
@@ -457,17 +548,63 @@ class _BlackjackTableState extends State<BlackjackTable> {
     }
 
     message = lines.join('\n');
+    _arcadeHandsPlayed++;
+    _bumpTraining(handsPlayed: 1);
+    _persistBankroll();
 
     if (bankroll < minBet) {
       phase = GamePhase.gameOver;
-      message += '\nOut of bankroll! Press Restart to play again.';
+      message += _isArcade
+          ? '\nOut of bankroll — shoe ends.'
+          : '\nOut of bankroll! Press Restart to play again.';
+      if (_isArcade) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _endArcadeShoe());
+      }
     } else {
       phase = GamePhase.betting;
       if (currentBet > bankroll) currentBet = bankroll.floor();
     }
   }
 
+  Future<void> _endArcadeShoe() async {
+    if (_endingArcade || !mounted) return;
+    _endingArcade = true;
+    final decisions = List<DecisionRecord>.from(_arcadeDecisions);
+    final hands = _arcadeHandsPlayed;
+    final endBankroll = bankroll;
+    final started = _arcadeStartedAt;
+    final uid = _auth.currentUser?.uid;
+
+    if (uid != null) {
+      try {
+        await _users.saveArcadeSession(
+          uid: uid,
+          startedAt: started,
+          endedAt: DateTime.now(),
+          handsPlayed: hands,
+          decisions: decisions,
+          endingBankroll: endBankroll,
+        );
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+    await Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => ArcadeResultsScreen(
+          decisions: decisions,
+          handsPlayed: hands,
+          endingBankroll: endBankroll,
+        ),
+      ),
+    );
+  }
+
   void _restart() {
+    if (_isArcade && _arcadeHandsPlayed > 0) {
+      _endArcadeShoe();
+      return;
+    }
     setState(() {
       shoe.reshuffle();
       playerHands = [];
@@ -477,11 +614,19 @@ class _BlackjackTableState extends State<BlackjackTable> {
       currentBet = minBet;
       phase = GamePhase.betting;
       message = 'Place your bet and press Deal.';
+      _arcadeDecisions.clear();
+      _arcadeHandsPlayed = 0;
+      _arcadeStartedAt = DateTime.now();
     });
+    _persistBankroll();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!_profileLoaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
     final hand = _activeHand;
     final canDeal = phase == GamePhase.betting && bankroll >= currentBet;
     final canDouble =
@@ -521,7 +666,9 @@ class _BlackjackTableState extends State<BlackjackTable> {
       onDouble: _double,
       onSplit: _split,
       hintText: _hintText,
+      onHintUsed: _onHintUsed,
       onRestart: _restart,
+      showAids: _isTraining,
     );
   }
 }

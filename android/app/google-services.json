@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "950785883982",
+    "project_id": "ase-456-philipbierley",
+    "storage_bucket": "ase-456-philipbierley.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:950785883982:android:c7e9ce1ae4ccb9c8d8e81f",
+        "android_client_info": {
+          "package_name": "com.example.blackjack"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD3IEjXnUq0GxuBTSA2MbVyNp0DbT3PfuI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

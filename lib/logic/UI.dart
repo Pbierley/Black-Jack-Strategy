@@ -38,7 +38,9 @@ class UI extends StatelessWidget {
     required this.onDouble,
     required this.onSplit,
     required this.hintText,
+    required this.onHintUsed,
     required this.onRestart,
+    this.showAids = true,
   });
 
   final List<PlayerHand> playerHands;
@@ -67,13 +69,17 @@ class UI extends StatelessWidget {
   final VoidCallback onDouble;
   final VoidCallback onSplit;
   final String Function() hintText;
+  final VoidCallback onHintUsed;
   final VoidCallback onRestart;
+  /// When false (Arcade), hides Hint, Strategy Sheet, and the count readout.
+  final bool showAids;
 
   bool get _holeCardHidden => isPlayerTurn || isInsuranceOffer;
 
   void _showHint(BuildContext context) {
     final advice = hintText();
     if (advice.isEmpty) return;
+    onHintUsed();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -292,6 +298,9 @@ class UI extends StatelessWidget {
   }
 
   Widget _buildShoeInfo() {
+    if (!showAids) {
+      return const SizedBox.shrink();
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -404,18 +413,20 @@ class UI extends StatelessWidget {
           onPressed: canSplit ? onSplit : null,
           child: const Text('Split'),
         ),
-        OutlinedButton.icon(
-          onPressed: canAct || isInsuranceOffer
-              ? () => _showHint(context)
-              : null,
-          icon: const Icon(Icons.lightbulb_outline),
-          label: const Text('Hint'),
-        ),
-        OutlinedButton.icon(
-          onPressed: () => _showStrategySheet(context),
-          icon: const Icon(Icons.grid_on),
-          label: const Text('Strategy Sheet'),
-        ),
+        if (showAids) ...[
+          OutlinedButton.icon(
+            onPressed: canAct || isInsuranceOffer
+                ? () => _showHint(context)
+                : null,
+            icon: const Icon(Icons.lightbulb_outline),
+            label: const Text('Hint'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _showStrategySheet(context),
+            icon: const Icon(Icons.grid_on),
+            label: const Text('Strategy Sheet'),
+          ),
+        ],
       ],
     );
   }
