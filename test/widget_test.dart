@@ -100,10 +100,11 @@ void main() {
     await tester.tap(find.text('All In'));
     expect(betIncrements, [20, 50]);
     expect(allInClicks, 1);
-    expect(tester.getCenter(dealLabel).dx, closeTo(400, 1));
+    // Deal sits to the right of the centered chip stack.
+    expect(tester.getCenter(dealLabel).dx, greaterThan(400));
     expect(
       tester.getCenter(find.text('Place a bet then deal')).dx,
-      lessThan(tester.getCenter(dealLabel).dx),
+      greaterThan(400),
     );
 
     final actionRowY = [
@@ -123,17 +124,17 @@ void main() {
       greaterThan(utilityRowY[0]),
     );
 
-    final shoeImage = find.byWidgetPredicate(
-      (widget) =>
-          widget is Image &&
-          widget.image is AssetImage &&
-          (widget.image as AssetImage).assetName == 'lib/assets/Shoe.png',
-    );
+    // Count readout stays on the right; shoe image is gone.
+    expect(tester.getCenter(find.textContaining('Cards:')).dx, greaterThan(500));
     expect(
-      tester.getTopLeft(find.textContaining('Cards:')).dy,
-      greaterThan(tester.getBottomRight(shoeImage).dy),
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image is AssetImage &&
+            (widget.image as AssetImage).assetName == 'lib/assets/Shoe.png',
+      ),
+      findsNothing,
     );
-    expect(tester.getCenter(shoeImage).dx, greaterThan(650));
 
     tester.view.physicalSize = const Size(360, 700);
     await tester.pumpWidget(gameUI(isBetting: false, showSplit: true));
@@ -152,7 +153,7 @@ void main() {
         greaterThan(mobileDealerCard.right),
         reason:
             'Shoe label ${tester.getRect(label)} overlaps dealer card '
-            '$mobileDealerCard; shoe image ${tester.getRect(shoeImage)}',
+            '$mobileDealerCard',
       );
     }
     expect(
