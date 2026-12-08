@@ -4,6 +4,7 @@ import 'package:blackjack/logic/card.dart';
 import 'package:blackjack/logic/shoe.dart';
 import 'package:blackjack/logic/table_background.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_flip_card/flutter_flip_card.dart';
 import 'package:playing_cards/playing_cards.dart' as pcw;
 
 /// Formats a unit amount without a trailing ".0" on whole numbers.
@@ -11,7 +12,7 @@ String formatUnits(num units) => units == units.roundToDouble()
     ? units.round().toString()
     : units.toStringAsFixed(1);
 
-class UI extends StatelessWidget {
+class UI extends StatefulWidget {
   const UI({
     super.key,
     required this.playerHands,
@@ -77,7 +78,198 @@ class UI extends StatelessWidget {
   /// When false (Arcade), hides Hint, Strategy Sheet, and the count readout.
   final bool showAids;
 
+  @override
+  State<UI> createState() => _UIState();
+}
+
+class _CardFlight {
+  const _CardFlight({
+    required this.card,
+    required this.controller,
+    required this.start,
+    required this.end,
+    required this.width,
+    required this.height,
+  });
+
+  final PlayingCard card;
+  final AnimationController controller;
+  final Offset start;
+  final Offset end;
+  final double width;
+  final double height;
+}
+
+class _UIState extends State<UI> with TickerProviderStateMixin {
+  final _rootKey = GlobalKey();
+  final _shoeKey = GlobalKey();
+  final Map<PlayingCard, GlobalKey> _cardKeys = Map.identity();
+  final Set<PlayingCard> _knownCards = Set.identity();
+  final Set<PlayingCard> _cardsInFlight = Set.identity();
+  final Set<PlayingCard> _newlyLandedCards = Set.identity();
+  final List<PlayingCard> _pendingCards = [];
+  final List<_CardFlight> _cardFlights = [];
+  bool _isAnimatingCard = false;
+
+  List<PlayerHand> get playerHands => widget.playerHands;
+  int get activeHandIndex => widget.activeHandIndex;
+  List<PlayingCard> get dealerHand => widget.dealerHand;
+  double get bankroll => widget.bankroll;
+  int get currentBet => widget.currentBet;
+  String get message => widget.message;
+  Shoe get shoe => widget.shoe;
+  bool get isBetting => widget.isBetting;
+  bool get isPlayerTurn => widget.isPlayerTurn;
+  bool get isInsuranceOffer => widget.isInsuranceOffer;
+  double get insuranceCost => widget.insuranceCost;
+  bool get canInsure => widget.canInsure;
+  VoidCallback get onTakeInsurance => widget.onTakeInsurance;
+  VoidCallback get onDeclineInsurance => widget.onDeclineInsurance;
+  bool get canDeal => widget.canDeal;
+  bool get canAct => widget.canAct;
+  bool get canDouble => widget.canDouble;
+  bool get canSplit => widget.canSplit;
+  VoidCallback get onIncreaseBet => widget.onIncreaseBet;
+  VoidCallback get onDecreaseBet => widget.onDecreaseBet;
+  VoidCallback get onDeal => widget.onDeal;
+  VoidCallback get onHit => widget.onHit;
+  VoidCallback get onStand => widget.onStand;
+  VoidCallback get onDouble => widget.onDouble;
+  VoidCallback get onSplit => widget.onSplit;
+  String Function() get hintText => widget.hintText;
+  VoidCallback get onHintUsed => widget.onHintUsed;
+  VoidCallback get onRestart => widget.onRestart;
+  bool get showAids => widget.showAids;
+
   bool get _holeCardHidden => isPlayerTurn || isInsuranceOffer;
+
+  @override
+  void initState() {
+    super.initState();
+    _knownCards.addAll(_currentCards());
+  }
+
+  @override
+  void didUpdateWidget(covariant UI oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final currentCards = _currentCards();
+    final newlyDealt = currentCards
+        .where((card) => !_knownCards.contains(card))
+        .toList();
+    _knownCards
+      ..clear()
+      ..addAll(currentCards);
+    _cancelFlightsForRemovedCards(currentCards);
+    _cardKeys.removeWhere(
+      (card, _) =>
+          !currentCards.contains(card) && !_cardsInFlight.contains(card),
+    );
+    _newlyLandedCards.removeWhere((card) => !currentCards.contains(card));
+    _pendingCards.removeWhere((card) => !currentCards.contains(card));
+
+    if (newlyDealt.isNotEmpty) {
+      _cardsInFlight.addAll(newlyDealt);
+      _pendingCards.addAll(newlyDealt);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _animateNextCard());
+    }
+  }
+
+  List<PlayingCard> _currentCards() => [
+    for (final hand in playerHands) ...hand.cards,
+    ...dealerHand,
+  ];
+
+  GlobalKey _keyForCard(PlayingCard card) =>
+      _cardKeys.putIfAbsent(card, GlobalKey.new);
+
+  void _cancelFlightsForRemovedCards(List<PlayingCard> currentCards) {
+    final removed = _cardFlights
+        .where((flight) => !currentCards.contains(flight.card))
+        .toList();
+    for (final flight in removed) {
+      flight.controller
+        ..stop()
+        ..dispose();
+      _cardFlights.remove(flight);
+      _cardsInFlight.remove(flight.card);
+    }
+    if (removed.isNotEmpty) {
+      _isAnimatingCard = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _animateNextCard());
+    }
+  }
+
+  void _animateNextCard() {
+    if (!mounted || _isAnimatingCard || _pendingCards.isEmpty) return;
+    final card = _pendingCards.removeAt(0);
+    if (!_currentCards().contains(card)) {
+      _cardsInFlight.remove(card);
+      _animateNextCard();
+      return;
+    }
+
+    final rootObject = _rootKey.currentContext?.findRenderObject();
+    final shoeObject = _shoeKey.currentContext?.findRenderObject();
+    final targetObject = _keyForCard(card).currentContext?.findRenderObject();
+    if (rootObject is! RenderBox ||
+        shoeObject is! RenderBox ||
+        targetObject is! RenderBox) {
+      setState(() => _cardsInFlight.remove(card));
+      _animateNextCard();
+      return;
+    }
+
+    final start = rootObject.globalToLocal(
+      shoeObject.localToGlobal(shoeObject.size.center(Offset.zero)),
+    );
+    final end = rootObject.globalToLocal(
+      targetObject.localToGlobal(targetObject.size.center(Offset.zero)),
+    );
+    final flight = _CardFlight(
+      card: card,
+      controller: AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 320),
+      ),
+      start: start,
+      end: end,
+      width: targetObject.size.width,
+      height: targetObject.size.height,
+    );
+
+    _isAnimatingCard = true;
+    setState(() => _cardFlights.add(flight));
+    flight.controller
+      ..addStatusListener((status) {
+        if (status != AnimationStatus.completed) return;
+        if (mounted) {
+          setState(() {
+            _cardFlights.remove(flight);
+            _cardsInFlight.remove(card);
+            _newlyLandedCards.add(card);
+            _isAnimatingCard = false;
+          });
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _animateNextCard(),
+          );
+        }
+        flight.controller.dispose();
+      })
+      ..forward();
+  }
+
+  void _onCardRevealed(PlayingCard card) {
+    if (!mounted || !_newlyLandedCards.contains(card)) return;
+    setState(() => _newlyLandedCards.remove(card));
+  }
+
+  @override
+  void dispose() {
+    for (final flight in _cardFlights) {
+      flight.controller.dispose();
+    }
+    super.dispose();
+  }
 
   void _showHint(BuildContext context) {
     final advice = hintText();
@@ -141,10 +333,21 @@ class UI extends StatelessWidget {
     PlayingCard card, {
     required double width,
     bool faceDown = false,
+    bool newlyLanded = false,
   }) {
     return SizedBox(
+      key: _keyForCard(card),
       width: width,
-      child: pcw.PlayingCardView(card: card.pkgCard, showBack: faceDown),
+      child: Opacity(
+        opacity: _cardsInFlight.contains(card) ? 0 : 1,
+        child: newlyLanded
+            ? _DealtCard(
+                card: card,
+                showBack: faceDown,
+                onRevealed: () => _onCardRevealed(card),
+              )
+            : pcw.PlayingCardView(card: card.pkgCard, showBack: faceDown),
+      ),
     );
   }
 
@@ -166,6 +369,7 @@ class UI extends StatelessWidget {
             cards[i],
             width: cardWidth,
             faceDown: hiddenFromIndex >= 0 && i >= hiddenFromIndex,
+            newlyLanded: _newlyLandedCards.contains(cards[i]),
           ),
       ],
     );
@@ -367,6 +571,7 @@ class UI extends StatelessWidget {
     );
 
     return Stack(
+      key: _rootKey,
       fit: StackFit.expand,
       children: [
         const TableBackground(),
@@ -437,11 +642,25 @@ class UI extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Dealer
-                          _buildDealerSection(
-                            textTheme,
-                            dealerTotalText,
-                            dealerCardWidth,
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _buildDealerSection(
+                                  textTheme,
+                                  dealerTotalText,
+                                  dealerCardWidth,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Image.asset(
+                                'lib/assets/Shoe.png',
+                                key: _shoeKey,
+                                width: 76,
+                                height: 54,
+                                fit: BoxFit.contain,
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 12),
 
@@ -524,7 +743,91 @@ class UI extends StatelessWidget {
             ),
           ),
         ),
+        for (final flight in _cardFlights)
+          AnimatedBuilder(
+            animation: flight.controller,
+            builder: (context, child) {
+              final progress = Curves.easeOutCubic.transform(
+                flight.controller.value,
+              );
+              final position = Offset.lerp(flight.start, flight.end, progress)!;
+              return Positioned(
+                left: position.dx - flight.width / 2,
+                top: position.dy - flight.height / 2,
+                width: flight.width,
+                height: flight.height,
+                child: child!,
+              );
+            },
+            child: pcw.PlayingCardView(
+              card: flight.card.pkgCard,
+              showBack: true,
+            ),
+          ),
       ],
+    );
+  }
+}
+
+class _DealtCard extends StatefulWidget {
+  const _DealtCard({
+    required this.card,
+    required this.showBack,
+    required this.onRevealed,
+  });
+
+  final PlayingCard card;
+  final bool showBack;
+  final VoidCallback onRevealed;
+
+  @override
+  State<_DealtCard> createState() => _DealtCardState();
+}
+
+class _DealtCardState extends State<_DealtCard> {
+  final _controller = FlipCardController();
+  bool _revealRequested = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _flipIfRevealed();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DealtCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.showBack && !widget.showBack) _flipIfRevealed();
+  }
+
+  void _flipIfRevealed() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.showBack || _revealRequested) return;
+      _revealRequested = true;
+      _controller.flipToFront();
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FlipCard(
+      controller: _controller,
+      initialSide: CardSide.back,
+      animationDuration: const Duration(milliseconds: 360),
+      onFlipDone: (side) {
+        if (side == CardSide.front) widget.onRevealed();
+      },
+      frontWidget: pcw.PlayingCardView(card: widget.card.pkgCard),
+      backWidget: pcw.PlayingCardView(
+        card: widget.card.pkgCard,
+        showBack: true,
+      ),
     );
   }
 }
