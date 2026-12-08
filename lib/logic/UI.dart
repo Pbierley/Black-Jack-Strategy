@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:blackjack/logic/card.dart';
 import 'package:blackjack/logic/shoe.dart';
 import 'package:blackjack/logic/table_background.dart';
@@ -71,6 +73,7 @@ class UI extends StatelessWidget {
   final String Function() hintText;
   final VoidCallback onHintUsed;
   final VoidCallback onRestart;
+
   /// When false (Arcade), hides Hint, Strategy Sheet, and the count readout.
   final bool showAids;
 
@@ -266,37 +269,6 @@ class UI extends StatelessWidget {
     );
   }
 
-  Widget _buildBankrollControls() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          'Bankroll: ${formatUnits(bankroll)} units',
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Bet: $currentBet',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-            ),
-            IconButton(
-              icon: const Icon(Icons.remove_circle_outline),
-              onPressed: isBetting ? onDecreaseBet : null,
-            ),
-            IconButton(
-              icon: const Icon(Icons.add_circle_outline),
-              onPressed: isBetting ? onIncreaseBet : null,
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
   Widget _buildShoeInfo() {
     if (!showAids) {
       return const SizedBox.shrink();
@@ -319,61 +291,13 @@ class UI extends StatelessWidget {
     );
   }
 
-  Widget _buildStatusAndBankroll(double maxWidth) {
-    // status widget
-    final status = Text(
-      message,
-      textAlign: TextAlign.center,
-      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-    );
-
-    // place bankroll to the right if space allows
-    if (maxWidth >= 650) {
-      return SizedBox(
-        height: 84,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Positioned.fill(
-              child: Align(
-                alignment: Alignment.center,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 230),
-                  child: status,
-                ),
-              ),
-            ),
-            Positioned.fill(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: _buildShoeInfo(),
-              ),
-            ),
-            Positioned.fill(
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: _buildBankrollControls(),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    // otherwise place verically
-    return Column(
-      children: [
-        Center(child: status),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(child: _buildShoeInfo()),
-            const SizedBox(width: 8),
-            _buildBankrollControls(),
-          ],
-        ),
-      ],
+  Widget _buildStatus() {
+    return Center(
+      child: Text(
+        message,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+      ),
     );
   }
 
@@ -467,9 +391,13 @@ class UI extends StatelessWidget {
               builder: (context, constraints) {
                 final availableWidth = constraints.maxWidth - 32;
                 final isWide = constraints.maxWidth >= 700;
+                final hasSidePanels = constraints.maxWidth >= 900;
                 final handCount = playerHands.isEmpty ? 1 : playerHands.length;
                 final handsPerRow = isWide ? handCount : 1;
-                final handWidth = availableWidth / handsPerRow;
+                final playerAreaWidth = hasSidePanels
+                    ? availableWidth - 316
+                    : availableWidth;
+                final handWidth = playerAreaWidth / handsPerRow;
                 final maxCardsInHand = playerHands.fold<int>(
                   2,
                   (maxCards, hand) => hand.cards.length > maxCards
@@ -517,17 +445,60 @@ class UI extends StatelessWidget {
                           ),
                           const SizedBox(height: 12),
 
-                          // Keep status centered and place bankroll/shoe details at the right.
-                          _buildStatusAndBankroll(constraints.maxWidth),
+                          _buildStatus(),
                           TableMarkings(width: availableWidth),
                           const SizedBox(height: 8),
 
-                          // Player hands share a row on wide screens and stack on narrow ones.
-                          _buildPlayerHandsSection(
-                            textTheme,
-                            cardWidth: playerCardWidth,
-                            handWidth: handWidth,
-                          ),
+                          if (hasSidePanels)
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 150,
+                                  child: _BettingPanel(
+                                    bankroll: bankroll,
+                                    currentBet: currentBet,
+                                    isBetting: isBetting,
+                                    onIncreaseBet: onIncreaseBet,
+                                    onDecreaseBet: onDecreaseBet,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _buildPlayerHandsSection(
+                                    textTheme,
+                                    cardWidth: playerCardWidth,
+                                    handWidth: handWidth,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(width: 150, child: _buildShoeInfo()),
+                              ],
+                            )
+                          else ...[
+                            _buildPlayerHandsSection(
+                              textTheme,
+                              cardWidth: playerCardWidth,
+                              handWidth: handWidth,
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: _BettingPanel(
+                                    bankroll: bankroll,
+                                    currentBet: currentBet,
+                                    isBetting: isBetting,
+                                    onIncreaseBet: onIncreaseBet,
+                                    onDecreaseBet: onDecreaseBet,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                if (showAids) Expanded(child: _buildShoeInfo()),
+                              ],
+                            ),
+                          ],
 
                           // Action buttons
                           const SizedBox(height: 8),
@@ -553,6 +524,255 @@ class UI extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _BettingPanel extends StatefulWidget {
+  const _BettingPanel({
+    required this.bankroll,
+    required this.currentBet,
+    required this.isBetting,
+    required this.onIncreaseBet,
+    required this.onDecreaseBet,
+  });
+
+  final double bankroll;
+  final int currentBet;
+  final bool isBetting;
+  final VoidCallback onIncreaseBet;
+  final VoidCallback onDecreaseBet;
+
+  @override
+  State<_BettingPanel> createState() => _BettingPanelState();
+}
+
+class _ChipFlight {
+  const _ChipFlight({
+    required this.controller,
+    required this.start,
+    required this.end,
+    required this.landingPosition,
+  });
+
+  final AnimationController controller;
+  final Offset start;
+  final Offset end;
+  final Offset landingPosition;
+}
+
+class _BettingPanelState extends State<_BettingPanel>
+    with TickerProviderStateMixin {
+  static const _chipSize = 28.0;
+  final _random = math.Random();
+  final _panelKey = GlobalKey();
+  final _bankrollKey = GlobalKey();
+  final _chipAreaKey = GlobalKey();
+  final List<Offset> _placedChips = [];
+  final List<_ChipFlight> _flights = [];
+  int _queuedChipAnimations = 0;
+
+  @override
+  void didUpdateWidget(covariant _BettingPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.currentBet > oldWidget.currentBet) {
+      _queuedChipAnimations++;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _queuedChipAnimations == 0) return;
+        _queuedChipAnimations--;
+        _animateChip();
+      });
+    } else if (widget.currentBet < oldWidget.currentBet) {
+      if (_queuedChipAnimations > 0) {
+        _queuedChipAnimations--;
+      } else {
+        _removeChip();
+      }
+    }
+  }
+
+  void _removeChip() {
+    if (_flights.isNotEmpty) {
+      final flight = _flights.removeLast();
+      flight.controller.dispose();
+      setState(() {});
+    } else if (_placedChips.isNotEmpty) {
+      setState(_placedChips.removeLast);
+    }
+  }
+
+  void _animateChip() {
+    if (!mounted) return;
+    final panelBox = _panelKey.currentContext?.findRenderObject();
+    final bankrollBox = _bankrollKey.currentContext?.findRenderObject();
+    final chipAreaBox = _chipAreaKey.currentContext?.findRenderObject();
+    if (panelBox is! RenderBox ||
+        bankrollBox is! RenderBox ||
+        chipAreaBox is! RenderBox) {
+      return;
+    }
+
+    final panelOrigin = panelBox.localToGlobal(Offset.zero);
+    final bankrollCenter = bankrollBox.localToGlobal(
+      bankrollBox.size.center(Offset.zero),
+    );
+    final chipAreaOrigin = chipAreaBox.localToGlobal(Offset.zero);
+    final maxX = math.max(0.0, chipAreaBox.size.width - _chipSize);
+    final maxY = math.max(0.0, chipAreaBox.size.height - _chipSize);
+    final destination =
+        chipAreaOrigin +
+        Offset(_random.nextDouble() * maxX, _random.nextDouble() * maxY);
+    final flight = _ChipFlight(
+      controller: AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 380),
+      ),
+      start: bankrollCenter - panelOrigin - const Offset(_chipSize / 2, 0),
+      end: destination - panelOrigin,
+      landingPosition: destination - chipAreaOrigin,
+    );
+
+    setState(() {
+      _flights.add(flight);
+    });
+    flight.controller
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed) {
+          if (mounted) {
+            setState(() {
+              _flights.remove(flight);
+              _placedChips.add(flight.landingPosition);
+            });
+          }
+          flight.controller.dispose();
+        }
+      })
+      ..forward();
+  }
+
+  @override
+  void dispose() {
+    for (final flight in _flights) {
+      flight.controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      key: _panelKey,
+      clipBehavior: Clip.none,
+      children: [
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              key: _bankrollKey,
+              'Bankroll: ${formatUnits(widget.bankroll)} units',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  'Bet: ${widget.currentBet}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.remove_circle_outline),
+                  onPressed: widget.isBetting ? widget.onDecreaseBet : null,
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.add_circle_outline),
+                  onPressed: widget.isBetting ? widget.onIncreaseBet : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Container(
+              key: _chipAreaKey,
+              height: 96,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.12),
+                border: Border.all(color: Colors.white38),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Stack(
+                children: [
+                  const Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'CHIPS',
+                        style: TextStyle(
+                          color: Colors.white60,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: Align(
+                      alignment: Alignment.center,
+                      child: Image.asset(
+                        'lib/assets/Chip.png',
+                        width: _chipSize,
+                        height: _chipSize,
+                      ),
+                    ),
+                  ),
+                  for (final chip in _placedChips)
+                    Positioned(
+                      left: chip.dx,
+                      top: chip.dy,
+                      child: Image.asset(
+                        'lib/assets/Chip.png',
+                        width: _chipSize,
+                        height: _chipSize,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        for (final flight in _flights)
+          AnimatedBuilder(
+            animation: flight.controller,
+            builder: (context, child) {
+              final progress = Curves.easeOutCubic.transform(
+                flight.controller.value,
+              );
+              final opacity = (flight.controller.value / 0.18)
+                  .clamp(0.0, 1.0)
+                  .toDouble();
+              return Positioned(
+                left:
+                    flight.start.dx +
+                    (flight.end.dx - flight.start.dx) * progress,
+                top:
+                    flight.start.dy +
+                    (flight.end.dy - flight.start.dy) * progress,
+                child: Opacity(opacity: opacity, child: child),
+              );
+            },
+            child: Image.asset(
+              'lib/assets/Chip.png',
+              width: _chipSize,
+              height: _chipSize,
+            ),
+          ),
       ],
     );
   }
