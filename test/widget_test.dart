@@ -4,8 +4,128 @@ import 'package:blackjack/logic/card.dart';
 import 'package:blackjack/logic/shoe.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:playing_cards/playing_cards.dart' as pcw;
 
 void main() {
+  testWidgets('middle action controls do not resize cards', (tester) async {
+    tester.view.physicalSize = const Size(800, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final hands = [
+      PlayerHand([
+        PlayingCard(Rank.eight, Suit.spades),
+        PlayingCard(Rank.eight, Suit.hearts),
+      ], 5),
+    ];
+    final dealerHand = [PlayingCard(Rank.six, Suit.clubs)];
+    final shoe = Shoe();
+    var dealClicks = 0;
+
+    Widget gameUI({required bool isBetting, required bool showSplit}) {
+      return MaterialApp(
+        home: Scaffold(
+          body: UI(
+            key: const ValueKey('game'),
+            playerHands: hands,
+            activeHandIndex: 0,
+            dealerHand: dealerHand,
+            bankroll: 100,
+            committedWagers: 5,
+            isRoundActive: !isBetting,
+            bankrollTransfers: const [],
+            currentBet: 5,
+            message: 'Your move',
+            shoe: shoe,
+            isBetting: isBetting,
+            isPlayerTurn: true,
+            isInsuranceOffer: false,
+            insuranceCost: 0,
+            canInsure: false,
+            onTakeInsurance: () {},
+            onDeclineInsurance: () {},
+            canDeal: isBetting,
+            canAct: true,
+            canDouble: true,
+            canSplit: showSplit,
+            showSplit: showSplit,
+            onIncreaseBet: () {},
+            onDecreaseBet: () {},
+            onDeal: () => dealClicks++,
+            onHit: () {},
+            onStand: () {},
+            onDouble: () {},
+            onSplit: () {},
+            hintText: () => '',
+            onHintUsed: () {},
+            onRestart: () {},
+            showAids: true,
+          ),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(gameUI(isBetting: false, showSplit: true));
+    await tester.pump();
+    final cardFinder = find.byType(pcw.PlayingCardView);
+    final originalSizes = [
+      for (var i = 0; i < cardFinder.evaluate().length; i++)
+        tester.getSize(cardFinder.at(i)),
+    ];
+
+    await tester.pumpWidget(gameUI(isBetting: true, showSplit: false));
+    await tester.pump();
+    final updatedSizes = [
+      for (var i = 0; i < cardFinder.evaluate().length; i++)
+        tester.getSize(cardFinder.at(i)),
+    ];
+    expect(updatedSizes, originalSizes);
+    final cardCenters = [
+      for (var i = 0; i < cardFinder.evaluate().length; i++)
+        tester.getCenter(cardFinder.at(i)).dx,
+    ];
+    expect(cardCenters[0], closeTo(400, 1));
+    expect((cardCenters[1] + cardCenters[2]) / 2, closeTo(400, 1));
+    final dealLabel = find.text('Deal').last;
+    await tester.tap(find.text('Deal').last);
+    expect(dealClicks, 1);
+    expect(tester.getCenter(dealLabel).dx, closeTo(400, 1));
+    expect(
+      tester.getCenter(find.text('Place a bet then deal')).dx,
+      lessThan(tester.getCenter(dealLabel).dx),
+    );
+
+    final actionRowY = [
+      for (final label in ['Hit', 'Stand', 'Double'])
+        tester.getCenter(find.text(label)).dy,
+    ];
+    expect(actionRowY[0], closeTo(actionRowY[1], 1));
+    expect(actionRowY[1], closeTo(actionRowY[2], 1));
+    final utilityRowY = [
+      tester.getCenter(find.text('Hint')).dy,
+      tester.getCenter(find.text('Strategy Sheet')).dy,
+    ];
+    expect(utilityRowY[0], closeTo(utilityRowY[1], 1));
+    expect(utilityRowY[0], greaterThan(actionRowY[2]));
+    expect(
+      tester.getCenter(find.text('Restart Game')).dy,
+      greaterThan(utilityRowY[0]),
+    );
+
+    final shoeImage = find.byWidgetPredicate(
+      (widget) =>
+          widget is Image &&
+          widget.image is AssetImage &&
+          (widget.image as AssetImage).assetName == 'lib/assets/Shoe.png',
+    );
+    expect(
+      tester.getTopLeft(find.textContaining('Cards:')).dy,
+      greaterThan(tester.getBottomRight(shoeImage).dy),
+    );
+    expect(tester.getCenter(shoeImage).dx, greaterThan(650));
+  });
+
   testWidgets('bankroll changes as unit chips reach the bank', (tester) async {
     Widget gameUI({
       required double bankroll,
@@ -37,6 +157,7 @@ void main() {
             canAct: false,
             canDouble: false,
             canSplit: false,
+            showSplit: false,
             onIncreaseBet: () {},
             onDecreaseBet: () {},
             onDeal: () {},
@@ -68,8 +189,11 @@ void main() {
       ),
     );
     expect(find.text('Bankroll: 10 units'), findsOneWidget);
+    final gainText = tester.widget<Text>(find.text('+1'));
+    expect(gainText.style?.color, Colors.greenAccent);
     await tester.pumpAndSettle();
     expect(find.text('Bankroll: 11 units'), findsOneWidget);
+    expect(find.text('+1'), findsNothing);
 
     await tester.pumpWidget(
       gameUI(
@@ -82,6 +206,8 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Bankroll: 10 units'), findsOneWidget);
+    final lossText = tester.widget<Text>(find.text('-1'));
+    expect(lossText.style?.color, Colors.redAccent);
   });
 
   test('correctActionFor splits aces', () {

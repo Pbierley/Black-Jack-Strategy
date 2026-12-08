@@ -753,11 +753,14 @@ class _BlackjackTableState extends State<BlackjackTable> {
     final canDeal = phase == GamePhase.betting && bankroll >= currentBet;
     final canDouble =
         hand != null && hand.cards.length == 2 && bankroll >= hand.wager;
-    final canSplit =
+    final showSplit =
         hand != null &&
         hand.cards.length == 2 &&
         hand.cards[0].rank.blackjackValue ==
-            hand.cards[1].rank.blackjackValue &&
+            hand.cards[1].rank.blackjackValue;
+    final canSplit =
+        hand != null &&
+        showSplit &&
         bankroll >= hand.wager &&
         playerHands.length < maxHandsFromSplits;
 
@@ -786,6 +789,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
       canAct: hand != null,
       canDouble: canDouble,
       canSplit: canSplit,
+      showSplit: showSplit,
       onIncreaseBet: _increaseBet,
       onDecreaseBet: _decreaseBet,
       onDeal: _deal,

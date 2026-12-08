@@ -51,6 +51,7 @@ class UI extends StatefulWidget {
     required this.canAct,
     required this.canDouble,
     required this.canSplit,
+    required this.showSplit,
     required this.onIncreaseBet,
     required this.onDecreaseBet,
     required this.onDeal,
@@ -85,6 +86,7 @@ class UI extends StatefulWidget {
   final bool canAct;
   final bool canDouble;
   final bool canSplit;
+  final bool showSplit;
   final VoidCallback onIncreaseBet;
   final VoidCallback onDecreaseBet;
   final VoidCallback onDeal;
@@ -150,6 +152,7 @@ class _PendingMoneyChip {
 class _UIState extends State<UI> with TickerProviderStateMixin {
   final _rootKey = GlobalKey();
   final _shoeKey = GlobalKey();
+  final _playerAreaLink = LayerLink();
   final _bankrollTextKey = GlobalKey();
   final List<GlobalKey> _statusLineKeys = [];
   final Map<PlayingCard, GlobalKey> _cardKeys = Map.identity();
@@ -163,6 +166,8 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
   final List<_MoneyFlight> _moneyFlights = [];
   Timer? _moneyChipLaunchTimer;
   late double _displayedBankroll;
+  double _bankrollGainIndicator = 0;
+  double _bankrollLossIndicator = 0;
   bool _isBankrollAnimating = false;
   bool _isAnimatingCard = false;
 
@@ -183,6 +188,7 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
   bool get canAct => widget.canAct;
   bool get canDouble => widget.canDouble;
   bool get canSplit => widget.canSplit;
+  bool get showSplit => widget.showSplit;
   VoidCallback get onIncreaseBet => widget.onIncreaseBet;
   VoidCallback get onDecreaseBet => widget.onDecreaseBet;
   VoidCallback get onDeal => widget.onDeal;
@@ -234,6 +240,12 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
         .where((transfer) => _seenTransferIds.add(transfer.id))
         .toList();
     if (newTransfers.isNotEmpty) {
+      _bankrollGainIndicator = newTransfers
+          .where((transfer) => transfer.isGain)
+          .fold(0.0, (total, transfer) => total + transfer.amount);
+      _bankrollLossIndicator = newTransfers
+          .where((transfer) => !transfer.isGain)
+          .fold(0.0, (total, transfer) => total + transfer.amount);
       _isBankrollAnimating = true;
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _startBankrollTransfers(newTransfers),
@@ -439,6 +451,8 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
     if (!mounted) return;
     setState(() {
       _displayedBankroll = _bankrollTarget;
+      _bankrollGainIndicator = 0;
+      _bankrollLossIndicator = 0;
       _isBankrollAnimating = false;
     });
   }
@@ -698,58 +712,125 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
   }
 
   Widget _buildActionButtons(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            ElevatedButton(
+              onPressed: canAct && !_isBankrollAnimating ? onHit : null,
+              child: const Text('Hit'),
+            ),
+            ElevatedButton(
+              onPressed: canAct && !_isBankrollAnimating ? onStand : null,
+              child: const Text('Stand'),
+            ),
+            ElevatedButton(
+              onPressed: canDouble && !_isBankrollAnimating ? onDouble : null,
+              child: const Text('Double'),
+            ),
+          ],
+        ),
+        if (showAids) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: canAct || isInsuranceOffer
+                    ? () => _showHint(context)
+                    : null,
+                icon: const Icon(Icons.lightbulb_outline),
+                label: const Text('Hint'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _showStrategySheet(context),
+                icon: const Icon(Icons.grid_on),
+                label: const Text('Strategy Sheet'),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 4),
+        Center(
+          child: TextButton(
+            onPressed: onRestart,
+            child: const Text('Restart Game'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMiddleActionButtons() {
     return Wrap(
       alignment: WrapAlignment.center,
       spacing: 8,
       runSpacing: 8,
       children: [
+        if (isBetting)
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              SizedBox(
+                width: 80,
+                child: _PulsingActionButton(
+                  label: 'Deal',
+                  onPressed: canDeal && !_isBankrollAnimating ? onDeal : null,
+                ),
+              ),
+              if (canDeal && !_isBankrollAnimating)
+                const Positioned(
+                  top: 0,
+                  bottom: 0,
+                  right: 88,
+                  child: Center(
+                    child: Text(
+                      'Place a bet then deal',
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(color: Colors.white70),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         if (isInsuranceOffer) ...[
-          ElevatedButton(
+          _PulsingActionButton(
+            label: 'Insurance (${formatUnits(insuranceCost)})',
             onPressed: canInsure && !_isBankrollAnimating
                 ? onTakeInsurance
                 : null,
-            child: Text('Insurance (${formatUnits(insuranceCost)})'),
           ),
-          ElevatedButton(
+          _PulsingActionButton(
+            label: 'No Insurance',
             onPressed: _isBankrollAnimating ? null : onDeclineInsurance,
-            child: const Text('No Insurance'),
           ),
         ],
-        ElevatedButton(
-          onPressed: canDeal && !_isBankrollAnimating ? onDeal : null,
-          child: const Text('Deal'),
-        ),
-        ElevatedButton(
-          onPressed: canAct && !_isBankrollAnimating ? onHit : null,
-          child: const Text('Hit'),
-        ),
-        ElevatedButton(
-          onPressed: canAct && !_isBankrollAnimating ? onStand : null,
-          child: const Text('Stand'),
-        ),
-        ElevatedButton(
-          onPressed: canDouble && !_isBankrollAnimating ? onDouble : null,
-          child: const Text('Double'),
-        ),
-        ElevatedButton(
-          onPressed: canSplit && !_isBankrollAnimating ? onSplit : null,
-          child: const Text('Split'),
-        ),
-        if (showAids) ...[
-          OutlinedButton.icon(
-            onPressed: canAct || isInsuranceOffer
-                ? () => _showHint(context)
-                : null,
-            icon: const Icon(Icons.lightbulb_outline),
-            label: const Text('Hint'),
+        if (showSplit)
+          _PulsingActionButton(
+            label: 'Split',
+            onPressed: canSplit && !_isBankrollAnimating ? onSplit : null,
           ),
-          OutlinedButton.icon(
-            onPressed: () => _showStrategySheet(context),
-            icon: const Icon(Icons.grid_on),
-            label: const Text('Strategy Sheet'),
-          ),
-        ],
       ],
+    );
+  }
+
+  Widget _buildPlayerAreaWithControls(
+    TextTheme textTheme, {
+    required double cardWidth,
+    required double handWidth,
+  }) {
+    return CompositedTransformTarget(
+      link: _playerAreaLink,
+      child: _buildPlayerHandsSection(
+        textTheme,
+        cardWidth: cardWidth,
+        handWidth: handWidth,
+      ),
     );
   }
 
@@ -836,62 +917,81 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: _buildDealerSection(
-                                  textTheme,
-                                  dealerTotalText,
-                                  dealerCardWidth,
+                          SizedBox(
+                            width: availableWidth,
+                            child: Stack(
+                              children: [
+                                Center(
+                                  child: _buildDealerSection(
+                                    textTheme,
+                                    dealerTotalText,
+                                    dealerCardWidth,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Image.asset(
-                                'lib/assets/Shoe.png',
-                                key: _shoeKey,
-                                width: 76,
-                                height: 54,
-                                fit: BoxFit.contain,
-                              ),
-                            ],
+                                Align(
+                                  alignment: Alignment.topRight,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Image.asset(
+                                        'lib/assets/Shoe.png',
+                                        key: _shoeKey,
+                                        width: 76,
+                                        height: 54,
+                                        fit: BoxFit.contain,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      _buildShoeInfo(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 12),
 
                           _buildStatus(),
                           TableMarkings(width: availableWidth),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 52),
 
                           if (hasSidePanels)
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            Stack(
+                              alignment: Alignment.topCenter,
                               children: [
                                 SizedBox(
-                                  width: 150,
-                                  child: _BettingPanel(
-                                    bankroll: _displayedBankroll,
-                                    bankrollKey: _bankrollTextKey,
-                                    currentBet: currentBet,
-                                    isBetting:
-                                        isBetting && !_isBankrollAnimating,
-                                    onIncreaseBet: onIncreaseBet,
-                                    onDecreaseBet: onDecreaseBet,
+                                  width: availableWidth,
+                                  child: Center(
+                                    child: SizedBox(
+                                      width: playerAreaWidth,
+                                      child: _buildPlayerAreaWithControls(
+                                        textTheme,
+                                        cardWidth: playerCardWidth,
+                                        handWidth: handWidth,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: _buildPlayerHandsSection(
-                                    textTheme,
-                                    cardWidth: playerCardWidth,
-                                    handWidth: handWidth,
+                                Align(
+                                  alignment: Alignment.topLeft,
+                                  child: SizedBox(
+                                    width: 150,
+                                    child: _BettingPanel(
+                                      bankroll: _displayedBankroll,
+                                      bankrollKey: _bankrollTextKey,
+                                      bankrollGain: _bankrollGainIndicator,
+                                      bankrollLoss: _bankrollLossIndicator,
+                                      currentBet: currentBet,
+                                      isBetting:
+                                          isBetting && !_isBankrollAnimating,
+                                      onIncreaseBet: onIncreaseBet,
+                                      onDecreaseBet: onDecreaseBet,
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                SizedBox(width: 150, child: _buildShoeInfo()),
                               ],
                             )
                           else ...[
-                            _buildPlayerHandsSection(
+                            _buildPlayerAreaWithControls(
                               textTheme,
                               cardWidth: playerCardWidth,
                               handWidth: handWidth,
@@ -904,6 +1004,8 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                                   child: _BettingPanel(
                                     bankroll: _displayedBankroll,
                                     bankrollKey: _bankrollTextKey,
+                                    bankrollGain: _bankrollGainIndicator,
+                                    bankrollLoss: _bankrollLossIndicator,
                                     currentBet: currentBet,
                                     isBetting:
                                         isBetting && !_isBankrollAnimating,
@@ -911,27 +1013,12 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                                     onDecreaseBet: onDecreaseBet,
                                   ),
                                 ),
-                                const SizedBox(width: 12),
-                                if (showAids) Expanded(child: _buildShoeInfo()),
                               ],
                             ),
                           ],
 
-                          // Action buttons
                           const SizedBox(height: 8),
                           _buildActionButtons(context),
-                          const SizedBox(height: 4),
-
-                          // Restart Button
-                          Center(
-                            child: TextButton(
-                              onPressed: onRestart,
-                              child: const Text('Restart Game'),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-
-                          const SizedBox(height: 8),
                         ],
                       ),
                     ),
@@ -939,6 +1026,17 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                 );
               },
             ),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          child: CompositedTransformFollower(
+            link: _playerAreaLink,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.topCenter,
+            followerAnchor: Alignment.bottomCenter,
+            offset: const Offset(0, -8),
+            child: _buildMiddleActionButtons(),
           ),
         ),
         for (final flight in _cardFlights)
@@ -979,6 +1077,70 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
             child: Image.asset('lib/assets/Chip.png', width: 28, height: 28),
           ),
       ],
+    );
+  }
+}
+
+class _PulsingActionButton extends StatefulWidget {
+  const _PulsingActionButton({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  State<_PulsingActionButton> createState() => _PulsingActionButtonState();
+}
+
+class _PulsingActionButtonState extends State<_PulsingActionButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    if (widget.onPressed != null) _pulse.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PulsingActionButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onPressed == null && widget.onPressed != null) {
+      _pulse.repeat(reverse: true);
+    } else if (oldWidget.onPressed != null && widget.onPressed == null) {
+      _pulse
+        ..stop()
+        ..value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _pulse,
+      builder: (context, child) {
+        final alpha = 0.12 + _pulse.value * 0.24;
+        return ElevatedButton(
+          onPressed: widget.onPressed,
+          style: widget.onPressed == null
+              ? null
+              : ElevatedButton.styleFrom(
+                  backgroundColor: Color.fromRGBO(232, 200, 114, alpha),
+                  foregroundColor: Colors.white,
+                ),
+          child: child,
+        );
+      },
+      child: Text(widget.label),
     );
   }
 }
@@ -1050,6 +1212,8 @@ class _BettingPanel extends StatefulWidget {
   const _BettingPanel({
     required this.bankroll,
     required this.bankrollKey,
+    required this.bankrollGain,
+    required this.bankrollLoss,
     required this.currentBet,
     required this.isBetting,
     required this.onIncreaseBet,
@@ -1058,6 +1222,8 @@ class _BettingPanel extends StatefulWidget {
 
   final double bankroll;
   final GlobalKey bankrollKey;
+  final double bankrollGain;
+  final double bankrollLoss;
   final int currentBet;
   final bool isBetting;
   final VoidCallback onIncreaseBet;
@@ -1190,11 +1356,45 @@ class _BettingPanelState extends State<_BettingPanel>
         Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              key: widget.bankrollKey,
-              'Bankroll: ${formatUnits(widget.bankroll)} units',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-              textAlign: TextAlign.center,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    key: widget.bankrollKey,
+                    'Bankroll: ${formatUnits(widget.bankroll)} units',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                  if (widget.bankrollGain > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Text(
+                        '+${formatUnits(widget.bankrollGain)}',
+                        style: const TextStyle(
+                          color: Colors.greenAccent,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  if (widget.bankrollLoss > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Text(
+                        '-${formatUnits(widget.bankrollLoss)}',
+                        style: const TextStyle(
+                          color: Colors.redAccent,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 4),
             Row(
