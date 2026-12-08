@@ -988,7 +988,19 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
 
                           _buildStatus(),
                           TableMarkings(width: availableWidth),
-                          const SizedBox(height: 52),
+                          SizedBox(
+                            height: 78,
+                            child: _TableBetChips(
+                              betAmount: widget.isRoundActive
+                                  ? widget.committedWagers.round().clamp(
+                                      0,
+                                      1 << 30,
+                                    )
+                                  : currentBet,
+                              isBetting: isBetting && !_isBankrollAnimating,
+                              bankrollKey: _bankrollTextKey,
+                            ),
+                          ),
 
                           if (hasSidePanels)
                             Stack(
@@ -1248,7 +1260,7 @@ class _DealtCardState extends State<_DealtCard> {
   }
 }
 
-class _BettingPanel extends StatefulWidget {
+class _BettingPanel extends StatelessWidget {
   const _BettingPanel({
     required this.bankroll,
     required this.bankrollKey,
@@ -1273,8 +1285,109 @@ class _BettingPanel extends StatefulWidget {
   final ValueChanged<int> onIncreaseBetBy;
   final VoidCallback onAllIn;
 
+  Widget _betShortcut(String label, VoidCallback? onPressed) {
+    return TextButton(
+      style: TextButton.styleFrom(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(0, 40),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+      ),
+      onPressed: onPressed,
+      child: Text(label, maxLines: 1, style: const TextStyle(fontSize: 12)),
+    );
+  }
+
   @override
-  State<_BettingPanel> createState() => _BettingPanelState();
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                key: bankrollKey,
+                'Bankroll: ${formatUnits(bankroll)} units',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
+              if (bankrollGain > 0)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Text(
+                    '+${formatUnits(bankrollGain)}',
+                    style: const TextStyle(
+                      color: Colors.greenAccent,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              if (bankrollLoss > 0)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Text(
+                    '-${formatUnits(bankrollLoss)}',
+                    style: const TextStyle(
+                      color: Colors.redAccent,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              'Bet: $currentBet',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.remove_circle_outline),
+              onPressed: isBetting ? onDecreaseBet : null,
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.add_circle_outline),
+              onPressed: isBetting ? onIncreaseBet : null,
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: _betShortcut(
+                '+20',
+                isBetting ? () => onIncreaseBetBy(20) : null,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Expanded(
+              child: _betShortcut(
+                '+50',
+                isBetting ? () => onIncreaseBetBy(50) : null,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Expanded(
+              child: _betShortcut('All In', isBetting ? onAllIn : null),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 class _ChipFlight {
@@ -1291,49 +1404,116 @@ class _ChipFlight {
   final Offset landingPosition;
 }
 
-class _BettingPanelState extends State<_BettingPanel>
+/// Animated chip stack that sits on the felt and grows/shrinks with the bet.
+class _TableBetChips extends StatefulWidget {
+  const _TableBetChips({
+    required this.betAmount,
+    required this.isBetting,
+    required this.bankrollKey,
+  });
+
+  final int betAmount;
+  final bool isBetting;
+  final GlobalKey bankrollKey;
+
+  @override
+  State<_TableBetChips> createState() => _TableBetChipsState();
+}
+
+class _TableBetChipsState extends State<_TableBetChips>
     with TickerProviderStateMixin {
-  static const _chipSize = 28.0;
+  static const _chipSize = 34.0;
+  static const _stackStep = 5.0;
+  static const _maxVisibleChips = 16;
+  static const _maxQueuedPerUpdate = 12;
+
   final _random = math.Random();
-  final _panelKey = GlobalKey();
-  final _chipAreaKey = GlobalKey();
+  final _stackKey = GlobalKey();
   final List<Offset> _placedChips = [];
   final List<_ChipFlight> _flights = [];
   int _queuedChipAnimations = 0;
+  Timer? _queueTimer;
+  late final AnimationController _pulseController;
 
-  Widget _betShortcut(String label, VoidCallback? onPressed) {
-    return TextButton(
-      style: TextButton.styleFrom(
-        padding: EdgeInsets.zero,
-        minimumSize: const Size(0, 40),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.compact,
-      ),
-      onPressed: onPressed,
-      child: Text(label, maxLines: 1, style: const TextStyle(fontSize: 12)),
-    );
+  /// Maps bet size to how many chips we show (capped for large all-ins).
+  static int chipsForBet(int bet) {
+    if (bet <= 0) return 0;
+    if (bet <= _maxVisibleChips) return bet;
+    return _maxVisibleChips;
   }
 
   @override
-  void didUpdateWidget(covariant _BettingPanel oldWidget) {
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    _syncPulse();
+    final initial = chipsForBet(widget.betAmount);
+    for (var i = 0; i < initial; i++) {
+      _placedChips.add(_stackOffset(i));
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _TableBetChips oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.currentBet > oldWidget.currentBet) {
-      for (var i = 0; i < widget.currentBet - oldWidget.currentBet; i++) {
-        _queuedChipAnimations++;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || _queuedChipAnimations == 0) return;
-          _queuedChipAnimations--;
-          _animateChip();
+    if (widget.isBetting != oldWidget.isBetting) _syncPulse();
+    if (widget.betAmount == oldWidget.betAmount) return;
+
+    final target = chipsForBet(widget.betAmount);
+    final current = _placedChips.length + _flights.length + _queuedChipAnimations;
+    if (target > current) {
+      final toAdd = math.min(target - current, _maxQueuedPerUpdate);
+      _queuedChipAnimations += toAdd;
+      _queueTimer?.cancel();
+      _drainQueue();
+      // Snap any remainder so large jumps still reach the target height.
+      final remainder = target - (_placedChips.length + _flights.length + _queuedChipAnimations);
+      if (remainder > 0) {
+        setState(() {
+          for (var i = 0; i < remainder; i++) {
+            _placedChips.add(_stackOffset(_placedChips.length));
+          }
         });
       }
-    } else if (widget.currentBet < oldWidget.currentBet) {
-      for (var i = 0; i < oldWidget.currentBet - widget.currentBet; i++) {
-        if (_queuedChipAnimations > 0) {
-          _queuedChipAnimations--;
-        } else {
-          _removeChip();
-        }
+    } else if (target < current) {
+      var toRemove = current - target;
+      while (toRemove > 0 && _queuedChipAnimations > 0) {
+        _queuedChipAnimations--;
+        toRemove--;
       }
+      while (toRemove > 0) {
+        _removeChip();
+        toRemove--;
+      }
+    }
+  }
+
+  void _syncPulse() {
+    if (widget.isBetting) {
+      if (!_pulseController.isAnimating) {
+        _pulseController.repeat(reverse: true);
+      }
+    } else {
+      _pulseController
+        ..stop()
+        ..value = 0;
+    }
+  }
+
+  Offset _stackOffset(int index) {
+    final wobble = (index.isEven ? -1.2 : 1.2) + _random.nextDouble() * 1.4;
+    return Offset(wobble, -index * _stackStep);
+  }
+
+  void _drainQueue() {
+    if (!mounted || _queuedChipAnimations <= 0) return;
+    _queuedChipAnimations--;
+    _animateChip();
+    if (_queuedChipAnimations > 0) {
+      _queueTimer = Timer(const Duration(milliseconds: 55), _drainQueue);
     }
   }
 
@@ -1342,242 +1522,147 @@ class _BettingPanelState extends State<_BettingPanel>
       final flight = _flights.removeLast();
       flight.controller.dispose();
       setState(() {});
-    } else if (_placedChips.isNotEmpty) {
+      return;
+    }
+    if (_placedChips.isNotEmpty) {
       setState(_placedChips.removeLast);
     }
   }
 
   void _animateChip() {
     if (!mounted) return;
-    final panelBox = _panelKey.currentContext?.findRenderObject();
+    final stackBox = _stackKey.currentContext?.findRenderObject();
     final bankrollBox = widget.bankrollKey.currentContext?.findRenderObject();
-    final chipAreaBox = _chipAreaKey.currentContext?.findRenderObject();
-    if (panelBox is! RenderBox ||
-        bankrollBox is! RenderBox ||
-        chipAreaBox is! RenderBox) {
+    if (stackBox is! RenderBox || bankrollBox is! RenderBox) {
+      setState(() => _placedChips.add(_stackOffset(_placedChips.length)));
       return;
     }
 
-    final panelOrigin = panelBox.localToGlobal(Offset.zero);
+    final stackOrigin = stackBox.localToGlobal(Offset.zero);
     final bankrollCenter = bankrollBox.localToGlobal(
       bankrollBox.size.center(Offset.zero),
     );
-    final chipAreaOrigin = chipAreaBox.localToGlobal(Offset.zero);
-    final maxX = math.max(0.0, chipAreaBox.size.width - _chipSize);
-    final maxY = math.max(0.0, chipAreaBox.size.height - _chipSize);
-    final destination =
-        chipAreaOrigin +
-        Offset(_random.nextDouble() * maxX, _random.nextDouble() * maxY);
+    final landing = _stackOffset(_placedChips.length + _flights.length);
+    final end = _landingInStack(landing, stackBox.size);
     final flight = _ChipFlight(
       controller: AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 380),
+        duration: const Duration(milliseconds: 420),
       ),
-      start: bankrollCenter - panelOrigin - const Offset(_chipSize / 2, 0),
-      end: destination - panelOrigin,
-      landingPosition: destination - chipAreaOrigin,
+      start:
+          bankrollCenter -
+          stackOrigin -
+          const Offset(_chipSize / 2, _chipSize / 2),
+      end: end,
+      landingPosition: landing,
     );
 
-    setState(() {
-      _flights.add(flight);
-    });
+    setState(() => _flights.add(flight));
     flight.controller
       ..addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
-          if (mounted) {
-            setState(() {
-              _flights.remove(flight);
-              _placedChips.add(flight.landingPosition);
-            });
-          }
-          flight.controller.dispose();
+        if (status != AnimationStatus.completed) return;
+        if (mounted) {
+          setState(() {
+            _flights.remove(flight);
+            _placedChips.add(flight.landingPosition);
+          });
         }
+        flight.controller.dispose();
       })
       ..forward();
   }
 
   @override
   void dispose() {
+    _queueTimer?.cancel();
+    _pulseController.dispose();
     for (final flight in _flights) {
       flight.controller.dispose();
     }
     super.dispose();
   }
 
+  Offset _landingInStack(Offset landing, Size stackSize) {
+    return Offset(
+      stackSize.width / 2 - _chipSize / 2 + landing.dx,
+      stackSize.height - _chipSize - 14 + landing.dy,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      key: _panelKey,
-      clipBehavior: Clip.none,
-      children: [
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    key: widget.bankrollKey,
-                    'Bankroll: ${formatUnits(widget.bankroll)} units',
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stackSize = Size(constraints.maxWidth, constraints.maxHeight);
+        return AnimatedBuilder(
+          animation: _pulseController,
+          builder: (context, child) {
+            final lift = widget.isBetting ? _pulseController.value * 3.0 : 0.0;
+            final scale = widget.isBetting
+                ? 1.0 + _pulseController.value * 0.04
+                : 1.0;
+            return Transform.translate(
+              offset: Offset(0, -lift),
+              child: Transform.scale(scale: scale, child: child),
+            );
+          },
+          child: Stack(
+            key: _stackKey,
+            clipBehavior: Clip.none,
+            children: [
+              for (final chip in _placedChips)
+                Positioned(
+                  left: _landingInStack(chip, stackSize).dx,
+                  top: _landingInStack(chip, stackSize).dy,
+                  child: Image.asset(
+                    'lib/assets/Chip.png',
+                    width: _chipSize,
+                    height: _chipSize,
+                  ),
+                ),
+              if (widget.betAmount > 0)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Text(
+                    '${widget.betAmount}',
+                    textAlign: TextAlign.center,
                     style: const TextStyle(
+                      color: Colors.white,
                       fontWeight: FontWeight.bold,
-                      fontSize: 14,
+                      fontSize: 13,
+                      shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
                     ),
                   ),
-                  if (widget.bankrollGain > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: Text(
-                        '+${formatUnits(widget.bankrollGain)}',
-                        style: const TextStyle(
-                          color: Colors.greenAccent,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
-                  if (widget.bankrollLoss > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: Text(
-                        '-${formatUnits(widget.bankrollLoss)}',
-                        style: const TextStyle(
-                          color: Colors.redAccent,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  'Bet: ${widget.currentBet}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
+                ),
+              for (final flight in _flights)
+                AnimatedBuilder(
+                  animation: flight.controller,
+                  builder: (context, child) {
+                    final t = Curves.easeOutCubic.transform(
+                      flight.controller.value,
+                    );
+                    final opacity = (flight.controller.value / 0.15)
+                        .clamp(0.0, 1.0)
+                        .toDouble();
+                    final pos = Offset.lerp(flight.start, flight.end, t)!;
+                    return Positioned(
+                      left: pos.dx,
+                      top: pos.dy,
+                      child: Opacity(opacity: opacity, child: child),
+                    );
+                  },
+                  child: Image.asset(
+                    'lib/assets/Chip.png',
+                    width: _chipSize,
+                    height: _chipSize,
                   ),
                 ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.remove_circle_outline),
-                  onPressed: widget.isBetting ? widget.onDecreaseBet : null,
-                ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.add_circle_outline),
-                  onPressed: widget.isBetting ? widget.onIncreaseBet : null,
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Expanded(
-                  child: _betShortcut(
-                    '+20',
-                    widget.isBetting ? () => widget.onIncreaseBetBy(20) : null,
-                  ),
-                ),
-                const SizedBox(width: 2),
-                Expanded(
-                  child: _betShortcut(
-                    '+50',
-                    widget.isBetting ? () => widget.onIncreaseBetBy(50) : null,
-                  ),
-                ),
-                const SizedBox(width: 2),
-                Expanded(
-                  child: _betShortcut(
-                    'All In',
-                    widget.isBetting ? widget.onAllIn : null,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Container(
-              key: _chipAreaKey,
-              height: 96,
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.12),
-                border: Border.all(color: Colors.white38),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Stack(
-                children: [
-                  const Align(
-                    alignment: Alignment.topCenter,
-                    child: Padding(
-                      padding: EdgeInsets.only(top: 4),
-                      child: Text(
-                        'CHIPS',
-                        style: TextStyle(
-                          color: Colors.white60,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: Align(
-                      alignment: Alignment.center,
-                      child: Image.asset(
-                        'lib/assets/Chip.png',
-                        width: _chipSize,
-                        height: _chipSize,
-                      ),
-                    ),
-                  ),
-                  for (final chip in _placedChips)
-                    Positioned(
-                      left: chip.dx,
-                      top: chip.dy,
-                      child: Image.asset(
-                        'lib/assets/Chip.png',
-                        width: _chipSize,
-                        height: _chipSize,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        for (final flight in _flights)
-          AnimatedBuilder(
-            animation: flight.controller,
-            builder: (context, child) {
-              final progress = Curves.easeOutCubic.transform(
-                flight.controller.value,
-              );
-              final opacity = (flight.controller.value / 0.18)
-                  .clamp(0.0, 1.0)
-                  .toDouble();
-              return Positioned(
-                left:
-                    flight.start.dx +
-                    (flight.end.dx - flight.start.dx) * progress,
-                top:
-                    flight.start.dy +
-                    (flight.end.dy - flight.start.dy) * progress,
-                child: Opacity(opacity: opacity, child: child),
-              );
-            },
-            child: Image.asset(
-              'lib/assets/Chip.png',
-              width: _chipSize,
-              height: _chipSize,
-            ),
+            ],
           ),
-      ],
+        );
+      },
     );
   }
 }
