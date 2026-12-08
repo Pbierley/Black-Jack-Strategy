@@ -196,6 +196,7 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
   bool get canAct => widget.canAct;
   bool get canDouble => widget.canDouble;
   bool get canSplit => widget.canSplit;
+  bool get canSurrender => widget.canSurrender;
   bool get showSplit => widget.showSplit;
   VoidCallback get onIncreaseBet => widget.onIncreaseBet;
   VoidCallback get onDecreaseBet => widget.onDecreaseBet;
@@ -206,6 +207,7 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
   VoidCallback get onStand => widget.onStand;
   VoidCallback get onDouble => widget.onDouble;
   VoidCallback get onSplit => widget.onSplit;
+  VoidCallback? get onSurrender => widget.onSurrender;
   String Function() get hintText => widget.hintText;
   VoidCallback get onHintUsed => widget.onHintUsed;
   VoidCallback get onRestart => widget.onRestart;
@@ -749,9 +751,9 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
             ),
           ],
         ),
-        if (canSurrender || onSurrender != null)
+        if (canSurrender)
           ElevatedButton(
-            onPressed: canSurrender ? onSurrender : null,
+            onPressed: onSurrender,
             child: const Text('Surrender'),
           ),
         if (showAids) ...[

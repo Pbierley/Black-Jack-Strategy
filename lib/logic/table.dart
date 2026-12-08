@@ -202,9 +202,8 @@ class _BlackjackTableState extends State<BlackjackTable> {
     });
   }
 
-  double get _insuranceCost => playerHands.isEmpty
-      ? 0
-      : rules.insuranceCostFor(playerHands[0].wager);
+  double get _insuranceCost =>
+      playerHands.isEmpty ? 0 : rules.insuranceCostFor(playerHands[0].wager);
 
   bool get _canInsure =>
       phase == GamePhase.insurance && bankroll >= _insuranceCost;
@@ -465,7 +464,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
         return rules.lateSurrender
             ? 'Surrender'
             : "Surrender if your table offers it — these house rules don't "
-                "include surrender, so Hit is the next-best play";
+                  "include surrender, so Hit is the next-best play";
       case 'INS':
         return 'Take insurance';
       case 'H':
@@ -850,6 +849,10 @@ class _BlackjackTableState extends State<BlackjackTable> {
     final canDeal = phase == GamePhase.betting && bankroll >= currentBet;
     final canDouble = hand != null && _canDoubleHand(hand);
     final canSplit = hand != null && _canSplitHand(hand);
+    final showSplit =
+        hand != null &&
+        hand.cards.length == 2 &&
+        hand.cards[0].rank.blackjackValue == hand.cards[1].rank.blackjackValue;
     final canSurrender = hand != null && _canSurrenderHand(hand);
 
     return UI(
