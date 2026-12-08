@@ -247,8 +247,17 @@ class PlayerHand {
   List<PlayingCard> cards;
   int wager;
   bool finished; // player is done acting on this hand (stood/bust/doubled/split-aces)
+  bool fromSplit;
+  bool isAcesSplit;
+  bool surrendered;
 
-  PlayerHand(this.cards, this.wager) : finished = false;
+  PlayerHand(
+    this.cards,
+    this.wager, {
+    this.fromSplit = false,
+    this.isAcesSplit = false,
+    this.surrendered = false,
+  }) : finished = false;
 
   int get total => handValue(cards);
 }

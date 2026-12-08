@@ -51,6 +51,7 @@ class UI extends StatefulWidget {
     required this.canAct,
     required this.canDouble,
     required this.canSplit,
+    this.canSurrender = false,
     required this.showSplit,
     required this.onIncreaseBet,
     required this.onDecreaseBet,
@@ -61,6 +62,7 @@ class UI extends StatefulWidget {
     required this.onStand,
     required this.onDouble,
     required this.onSplit,
+    this.onSurrender,
     required this.hintText,
     required this.onHintUsed,
     required this.onRestart,
@@ -88,6 +90,7 @@ class UI extends StatefulWidget {
   final bool canAct;
   final bool canDouble;
   final bool canSplit;
+  final bool canSurrender;
   final bool showSplit;
   final VoidCallback onIncreaseBet;
   final VoidCallback onDecreaseBet;
@@ -98,6 +101,7 @@ class UI extends StatefulWidget {
   final VoidCallback onStand;
   final VoidCallback onDouble;
   final VoidCallback onSplit;
+  final VoidCallback? onSurrender;
   final String Function() hintText;
   final VoidCallback onHintUsed;
   final VoidCallback onRestart;
@@ -745,6 +749,11 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
             ),
           ],
         ),
+        if (canSurrender || onSurrender != null)
+          ElevatedButton(
+            onPressed: canSurrender ? onSurrender : null,
+            child: const Text('Surrender'),
+          ),
         if (showAids) ...[
           const SizedBox(height: 8),
           Wrap(

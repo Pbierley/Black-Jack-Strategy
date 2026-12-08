@@ -3,6 +3,7 @@ import 'package:blackjack/logic/card.dart';
 import 'package:blackjack/logic/grader.dart';
 import 'package:blackjack/logic/shoe.dart';
 import 'package:blackjack/models/decision_record.dart';
+import 'package:blackjack/models/house_rules.dart';
 import 'package:blackjack/models/play_mode.dart';
 import 'package:blackjack/screens/arcade_results_screen.dart';
 import 'package:blackjack/services/auth_service.dart';
@@ -18,9 +19,14 @@ import 'package:flutter/material.dart';
 enum GamePhase { betting, insurance, playerTurn, dealerTurn, gameOver }
 
 class BlackjackTable extends StatefulWidget {
-  const BlackjackTable({super.key, required this.mode});
+  const BlackjackTable({
+    super.key,
+    required this.mode,
+    this.rules = HouseRules.defaults,
+  });
 
   final PlayMode mode;
+  final HouseRules rules;
 
   @override
   State<BlackjackTable> createState() => _BlackjackTableState();
@@ -29,12 +35,12 @@ class BlackjackTable extends StatefulWidget {
 class _BlackjackTableState extends State<BlackjackTable> {
   static const double startingBankroll = 100;
   static const int minBet = 1;
-  static const int maxHandsFromSplits = 4;
 
   final _auth = AuthService();
   final _users = UserRepository();
 
-  Shoe shoe = Shoe(numDecks: 6);
+  late Shoe shoe = Shoe(numDecks: widget.rules.numDecks);
+  HouseRules get rules => widget.rules;
 
   List<PlayerHand> playerHands = [];
   int activeHandIndex = 0;
@@ -196,11 +202,39 @@ class _BlackjackTableState extends State<BlackjackTable> {
     });
   }
 
-  double get _insuranceCost =>
-      playerHands.isEmpty ? 0 : playerHands[0].wager.toDouble();
+  double get _insuranceCost => playerHands.isEmpty
+      ? 0
+      : rules.insuranceCostFor(playerHands[0].wager);
 
   bool get _canInsure =>
       phase == GamePhase.insurance && bankroll >= _insuranceCost;
+
+  bool _canDoubleHand(PlayerHand hand) {
+    if (hand.cards.length != 2 || bankroll < hand.wager) return false;
+    if (hand.fromSplit && !rules.doubleAfterSplit) return false;
+    if (!rules.allowsDoubleOnTotal(hand.total)) return false;
+    return true;
+  }
+
+  bool _canSplitHand(PlayerHand hand) {
+    if (hand.cards.length != 2) return false;
+    if (hand.cards[0].rank.blackjackValue !=
+        hand.cards[1].rank.blackjackValue) {
+      return false;
+    }
+    if (bankroll < hand.wager) return false;
+    if (playerHands.length >= rules.maxHandsFromSplits) return false;
+    final isAces = hand.cards[0].rank == Rank.ace;
+    if (isAces && hand.fromSplit && !rules.resplitAces) return false;
+    return true;
+  }
+
+  bool _canSurrenderHand(PlayerHand hand) {
+    return rules.lateSurrender &&
+        hand.cards.length == 2 &&
+        !hand.fromSplit &&
+        phase == GamePhase.playerTurn;
+  }
 
   void _recordDecision(String playerAction, {PlayerHand? hand}) {
     if (dealerHand.isEmpty) return;
@@ -219,9 +253,22 @@ class _BlackjackTableState extends State<BlackjackTable> {
     } else {
       final active = hand ?? _activeHand;
       if (active == null) return;
-      final canDoubleNow = active.cards.length == 2 && bankroll >= active.wager;
-      final chart = correctActionFor(active, dealerHand[0]);
-      final expected = resolvePlayableAction(chart, canDouble: canDoubleNow);
+      final canDoubleNow = _canDoubleHand(active);
+      final canSplitNow = _canSplitHand(active);
+      final canSurrenderNow = _canSurrenderHand(active);
+      final chart = correctActionFor(
+        active,
+        dealerHand[0],
+        rules: rules,
+        canDouble: canDoubleNow,
+        canSplit: canSplitNow,
+        canSurrender: canSurrenderNow,
+      );
+      final expected = resolvePlayableAction(
+        chart,
+        canDouble: canDoubleNow,
+        canSurrender: canSurrenderNow,
+      );
       record = DecisionRecord(
         handKey: handKeyFor(active),
         dealerUpcard: dealerKeyFor(dealerHand[0]),
@@ -231,6 +278,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
           playerAction: playerAction,
           chartCode: chart,
           canDouble: canDoubleNow,
+          canSurrender: canSurrenderNow,
         ),
         trueCountAtDecision: shoe.trueCount,
         handIndex: activeHandIndex,
@@ -327,8 +375,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
 
   void _double() {
     final hand = _activeHand;
-    if (hand == null) return;
-    if (hand.cards.length != 2 || bankroll < hand.wager) return;
+    if (hand == null || !_canDoubleHand(hand)) return;
 
     _recordDecision('D', hand: hand);
     setState(() {
@@ -341,16 +388,24 @@ class _BlackjackTableState extends State<BlackjackTable> {
     if (phase == GamePhase.dealerTurn) _playDealer();
   }
 
+  void _surrender() {
+    final hand = _activeHand;
+    if (hand == null || !_canSurrenderHand(hand)) return;
+
+    _recordDecision('SURR', hand: hand);
+    setState(() {
+      // Late surrender: forfeit half the wager; the other half returns.
+      bankroll += hand.wager / 2;
+      hand.surrendered = true;
+      hand.finished = true;
+      _advanceOrGoToDealer();
+    });
+    if (phase == GamePhase.dealerTurn) _playDealer();
+  }
+
   void _split() {
     final hand = _activeHand;
-    if (hand == null) return;
-    final canSplit =
-        hand.cards.length == 2 &&
-        hand.cards[0].rank.blackjackValue ==
-            hand.cards[1].rank.blackjackValue &&
-        bankroll >= hand.wager &&
-        playerHands.length < maxHandsFromSplits;
-    if (!canSplit) return;
+    if (hand == null || !_canSplitHand(hand)) return;
 
     _recordDecision('SPLIT', hand: hand);
     setState(() {
@@ -359,12 +414,25 @@ class _BlackjackTableState extends State<BlackjackTable> {
 
       final firstCard = hand.cards[0];
       final secondCard = hand.cards[1];
+      final splittingAces = firstCard.rank == Rank.ace;
 
       hand.cards = [firstCard, shoe.drawCard()];
-      final newHand = PlayerHand([secondCard, shoe.drawCard()], wager);
+      hand.fromSplit = true;
+      hand.isAcesSplit = splittingAces;
+      final newHand = PlayerHand(
+        [secondCard, shoe.drawCard()],
+        wager,
+        fromSplit: true,
+        isAcesSplit: splittingAces,
+      );
 
-      hand.finished = hand.total >= 21;
-      newHand.finished = newHand.total >= 21;
+      if (splittingAces && !rules.hitSplitAces) {
+        hand.finished = true;
+        newHand.finished = true;
+      } else {
+        hand.finished = hand.total >= 21;
+        newHand.finished = newHand.total >= 21;
+      }
 
       playerHands.insert(activeHandIndex + 1, newHand);
 
@@ -379,7 +447,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
   }
 
   String _actionText(String code, PlayerHand hand) {
-    final canDoubleNow = hand.cards.length == 2 && bankroll >= hand.wager;
+    final canDoubleNow = _canDoubleHand(hand);
     switch (code) {
       case 'S':
         return 'Stand';
@@ -394,8 +462,10 @@ class _BlackjackTableState extends State<BlackjackTable> {
       case 'SPLIT':
         return 'Split';
       case 'SURR':
-        return "Surrender if your table offers it — this game doesn't include "
-            "surrender, so Hit is the next-best play";
+        return rules.lateSurrender
+            ? 'Surrender'
+            : "Surrender if your table offers it — these house rules don't "
+                "include surrender, so Hit is the next-best play";
       case 'INS':
         return 'Take insurance';
       case 'H':
@@ -418,8 +488,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
       if (pairValue == 10) {
         final dev = findDeviation('PAIR10', dealerKey);
         if (dev != null && tc >= dev.threshold) {
-          final canSplitNow =
-              bankroll >= hand.wager && playerHands.length < maxHandsFromSplits;
+          final canSplitNow = _canSplitHand(hand);
           if (canSplitNow) {
             lines.add('Split this pair.');
             lines.add(
@@ -438,19 +507,17 @@ class _BlackjackTableState extends State<BlackjackTable> {
       }
 
       if (!handled && basicStrategySplit(pairValue, dealerKey)) {
-        final canSplitNow =
-            bankroll >= hand.wager && playerHands.length < maxHandsFromSplits;
+        final canSplitNow = _canSplitHand(hand);
         if (canSplitNow) {
           lines.add('Split this pair.');
+          handled = true;
         } else {
           lines.add(
             "Basic strategy says split this pair, but you can't right "
             "now (not enough bankroll, or you've hit the split limit) — "
             "playing it as a regular hand instead:",
           );
-          handled = false;
         }
-        if (canSplitNow) handled = true;
       }
     }
 
@@ -460,40 +527,51 @@ class _BlackjackTableState extends State<BlackjackTable> {
         lines.add('This hand already busted — nothing to decide.');
       } else if (total == 21) {
         lines.add('Stand — you have 21.');
-      } else if (isSoftHand(hand.cards)) {
-        final other = total - 11;
-        lines.add(_actionText(basicStrategySoft(other, dealerKey), hand));
       } else {
-        final baseCode = basicStrategyHard(total, dealerKey);
+        final bookCode = correctActionFor(
+          hand,
+          dealerUpcard,
+          rules: rules,
+          canDouble: _canDoubleHand(hand),
+          canSplit: _canSplitHand(hand),
+          canSurrender: _canSurrenderHand(hand),
+        );
+        final baseCode = isSoftHand(hand.cards)
+            ? basicStrategySoft(total - 11, dealerKey)
+            : basicStrategyHard(total, dealerKey);
         final dev = findDeviation(total.toString(), dealerKey);
         final deviationTriggered =
+            !isSoftHand(hand.cards) &&
             dev != null &&
             (dev.atOrAbove ? tc >= dev.threshold : tc <= dev.threshold);
 
         if (deviationTriggered) {
           lines.add(_actionText(dev.action, hand));
           lines.add(
-            '⚡ Deviation: flat basic strategy would say '
-            '${_actionText(baseCode, hand)} here, but at a true count of '
+            '⚡ Deviation: house-rules book would say '
+            '${_actionText(bookCode, hand)} here, but at a true count of '
             '${tc.toStringAsFixed(1)} the correct play changes to '
             '${_actionText(dev.action, hand)}.',
           );
         } else {
-          lines.add(_actionText(baseCode, hand));
-          if (basicStrategySurrenderNote(total, dealerKey)) {
+          lines.add(_actionText(bookCode, hand));
+          if (bookCode == 'SURR') {
+            lines.add('These house rules allow late surrender.');
+          } else if (basicStrategySurrenderNote(total, dealerKey) &&
+              !rules.lateSurrender) {
             lines.add(
-              "(Basic strategy calls for Surrender here if your "
-              "table offers it — this game doesn't include surrender, so "
-              "Hit is the next-best play.)",
+              "(Basic strategy calls for Surrender here, but these "
+              "house rules don't offer it — Hit is the next-best play.)",
             );
           }
-          if (dev != null) {
+          if (dev != null && !isSoftHand(hand.cards)) {
             final needed = dev.atOrAbove
                 ? 'rises to ${dev.threshold} or higher'
                 : 'drops to ${dev.threshold} or lower';
             lines.add(
               '(Watch the count: this becomes ${_actionText(dev.action, hand)} '
-              'if the true count $needed — you\'re at ${tc.toStringAsFixed(1)} now.)',
+              'if the true count $needed — you\'re at ${tc.toStringAsFixed(1)} now. '
+              'Flat book without count: ${_actionText(baseCode, hand)}.)',
             );
           }
         }
@@ -540,10 +618,18 @@ class _BlackjackTableState extends State<BlackjackTable> {
     }
   }
 
+  bool get _dealerShouldHit {
+    final total = handValue(dealerHand);
+    if (total < 17) return true;
+    if (total > 17) return false;
+    // Soft 17: hit only under H17.
+    return rules.soft17 == Soft17Rule.hit && isSoftHand(dealerHand);
+  }
+
   void _playDealer() {
-    final anyLive = playerHands.any((h) => h.total <= 21);
+    final anyLive = playerHands.any((h) => !h.surrendered && h.total <= 21);
     if (anyLive) {
-      while (handValue(dealerHand) < 17) {
+      while (_dealerShouldHit) {
         dealerHand.add(shoe.drawCard());
       }
     }
@@ -572,17 +658,21 @@ class _BlackjackTableState extends State<BlackjackTable> {
       var transferIsGain = false;
       late final HandOutcome outcome;
 
-      if (isNatural && dealerBlackjack) {
+      if (hand.surrendered) {
+        outcome = HandOutcome.loss;
+        lines.add('${label}Surrender. -${formatUnits(hand.wager / 2)}');
+      } else if (isNatural && dealerBlackjack) {
         bankroll += hand.wager;
         outcome = HandOutcome.push;
         lines.add('${label}Push — both blackjack.');
       } else if (isNatural) {
-        final winnings = hand.wager * 1.5;
+        final winnings = hand.wager * rules.blackjackPayoutMultiplier;
         bankroll += hand.wager + winnings;
         outcome = HandOutcome.win;
-        transferAmount = winnings;
-        transferIsGain = true;
-        lines.add('${label}Blackjack! +${formatUnits(winnings)}');
+        final payLabel = rules.blackjackPayout == BlackjackPayout.threeToTwo
+            ? '3:2'
+            : '6:5';
+        lines.add('${label}Blackjack ($payLabel)! +${formatUnits(winnings)}');
       } else if (dealerBlackjack) {
         outcome = HandOutcome.loss;
         transferAmount = hand.wager.toDouble();
@@ -758,17 +848,9 @@ class _BlackjackTableState extends State<BlackjackTable> {
 
     final hand = _activeHand;
     final canDeal = phase == GamePhase.betting && bankroll >= currentBet;
-    final canDouble =
-        hand != null && hand.cards.length == 2 && bankroll >= hand.wager;
-    final showSplit =
-        hand != null &&
-        hand.cards.length == 2 &&
-        hand.cards[0].rank.blackjackValue == hand.cards[1].rank.blackjackValue;
-    final canSplit =
-        hand != null &&
-        showSplit &&
-        bankroll >= hand.wager &&
-        playerHands.length < maxHandsFromSplits;
+    final canDouble = hand != null && _canDoubleHand(hand);
+    final canSplit = hand != null && _canSplitHand(hand);
+    final canSurrender = hand != null && _canSurrenderHand(hand);
 
     return UI(
       playerHands: playerHands,
@@ -796,6 +878,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
       canDouble: canDouble,
       canSplit: canSplit,
       showSplit: showSplit,
+      canSurrender: canSurrender,
       onIncreaseBet: _increaseBet,
       onDecreaseBet: _decreaseBet,
       onIncreaseBetBy: _increaseBetBy,
@@ -805,6 +888,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
       onStand: _stand,
       onDouble: _double,
       onSplit: _split,
+      onSurrender: _surrender,
       hintText: _hintText,
       onHintUsed: _onHintUsed,
       onRestart: _restart,
