@@ -762,7 +762,14 @@ class _BlackjackTableState extends State<BlackjackTable> {
       _persistBankroll();
     }
 
-    currentBet = minBet;
+    // Keep the last bet as the default for the next hand; only shrink it
+    // if bankroll can no longer cover it.
+    final maxAffordable = bankroll.floor();
+    if (maxAffordable >= minBet) {
+      currentBet = currentBet.clamp(minBet, maxAffordable).toInt();
+    } else {
+      currentBet = minBet;
+    }
     _insuranceWager = 0;
     if (bankroll < minBet) {
       phase = GamePhase.gameOver;
