@@ -762,6 +762,13 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
             spacing: 8,
             children: [
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.transparent,
+                  disabledForegroundColor: Colors.white54,
+                  disabledBackgroundColor: Colors.transparent,
+                  side: const BorderSide(color: Colors.white70),
+                ),
                 onPressed: canAct || isInsuranceOffer
                     ? () => _showHint(context)
                     : null,
@@ -769,6 +776,13 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                 label: const Text('Hint'),
               ),
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.transparent,
+                  disabledForegroundColor: Colors.white54,
+                  disabledBackgroundColor: Colors.transparent,
+                  side: const BorderSide(color: Colors.white70),
+                ),
                 onPressed: () => _showStrategySheet(context),
                 icon: const Icon(Icons.grid_on),
                 label: const Text('Strategy Sheet'),
@@ -875,7 +889,17 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
             outlinedButtonTheme: OutlinedButtonThemeData(
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.white,
+                backgroundColor: Colors.transparent,
+                disabledForegroundColor: Colors.white54,
+                disabledBackgroundColor: Colors.transparent,
                 side: const BorderSide(color: Colors.white70),
+              ).copyWith(
+                side: WidgetStateProperty.resolveWith((states) {
+                  if (states.contains(WidgetState.disabled)) {
+                    return const BorderSide(color: Colors.white38);
+                  }
+                  return const BorderSide(color: Colors.white70);
+                }),
               ),
             ),
           ),
