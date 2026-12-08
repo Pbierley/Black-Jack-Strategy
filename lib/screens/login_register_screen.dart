@@ -56,6 +56,37 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
     }
   }
 
+  Future<void> _continueAsGuest() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final cred = await _auth.signInAsGuest();
+      final user = cred.user;
+      if (user != null) {
+        await _users.ensureProfile(
+          uid: user.uid,
+          email: '',
+          displayName: 'Guest',
+          isGuest: true,
+        );
+      }
+    } on FirebaseAuthException catch (e) {
+      setState(() {
+        _error = e.code == 'admin-restricted-operation' ||
+                e.code == 'operation-not-allowed'
+            ? 'Guest play is not enabled yet. In Firebase Console → '
+                  'Authentication → Sign-in method, enable Anonymous.'
+            : (e.message ?? e.code);
+      });
+    } catch (e) {
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -152,6 +183,11 @@ class _LoginRegisterScreenState extends State<LoginRegisterScreen> {
                             ? 'Already have an account? Sign in'
                             : 'Need an account? Register',
                       ),
+                    ),
+                    const SizedBox(height: 4),
+                    OutlinedButton(
+                      onPressed: _busy ? null : _continueAsGuest,
+                      child: const Text('Continue as guest'),
                     ),
                   ],
                 ),

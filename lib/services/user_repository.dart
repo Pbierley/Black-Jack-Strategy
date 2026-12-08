@@ -1,6 +1,7 @@
 import 'package:blackjack/models/decision_record.dart';
 import 'package:blackjack/models/user_profile.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 class UserRepository {
   UserRepository({FirebaseFirestore? firestore})
@@ -15,12 +16,14 @@ class UserRepository {
     required String uid,
     required String email,
     String displayName = '',
+    bool isGuest = false,
   }) async {
     final profile = UserProfile(
       uid: uid,
       email: email,
       displayName: displayName,
       createdAt: DateTime.now(),
+      isGuest: isGuest,
     );
     await _userDoc(uid).set(profile.toMap());
     return profile;
@@ -32,16 +35,20 @@ class UserRepository {
     return UserProfile.fromMap(uid, snap.data()!);
   }
 
-  /// Loads the profile, creating a default one if the Auth user exists but
-  /// Firestore is missing the document (e.g. interrupted first signup).
   Future<UserProfile> ensureProfile({
     required String uid,
     required String email,
     String displayName = '',
+    bool isGuest = false,
   }) async {
     final existing = await getProfile(uid);
     if (existing != null) return existing;
-    return createProfile(uid: uid, email: email, displayName: displayName);
+    return createProfile(
+      uid: uid,
+      email: email,
+      displayName: displayName,
+      isGuest: isGuest,
+    );
   }
 
   Future<void> updateBankroll(String uid, double bankroll) {
@@ -53,21 +60,80 @@ class UserRepository {
     int handsPlayed = 0,
     int hintsUsed = 0,
     int insuranceDecisions = 0,
+    int bookCorrectDecisions = 0,
+    int bookTotalDecisions = 0,
+    int handsWithDeviation = 0,
+    int deviationWins = 0,
   }) {
     final updates = <String, dynamic>{};
-    if (handsPlayed != 0) {
-      updates['trainingStats.handsPlayed'] = FieldValue.increment(handsPlayed);
+    void incr(String key, int value) {
+      if (value != 0) updates[key] = FieldValue.increment(value);
     }
-    if (hintsUsed != 0) {
-      updates['trainingStats.hintsUsed'] = FieldValue.increment(hintsUsed);
-    }
-    if (insuranceDecisions != 0) {
-      updates['trainingStats.insuranceDecisions'] = FieldValue.increment(
-        insuranceDecisions,
-      );
-    }
+
+    incr('trainingStats.handsPlayed', handsPlayed);
+    incr('trainingStats.hintsUsed', hintsUsed);
+    incr('trainingStats.insuranceDecisions', insuranceDecisions);
+    incr('trainingStats.bookCorrectDecisions', bookCorrectDecisions);
+    incr('trainingStats.bookTotalDecisions', bookTotalDecisions);
+    incr('trainingStats.handsWithDeviation', handsWithDeviation);
+    incr('trainingStats.deviationWins', deviationWins);
     if (updates.isEmpty) return Future.value();
     return _userDoc(uid).update(updates);
+  }
+
+  /// Writes one settled hand immediately and bumps aggregate counters.
+  Future<void> saveHandResult({
+    required String uid,
+    required HandResult hand,
+    int hintsUsed = 0,
+    int insuranceDecisions = 0,
+  }) async {
+    try {
+      final handRef = _userDoc(uid).collection('hands').doc();
+      await handRef.set(hand.toMap());
+
+      await bumpTrainingStats(
+        uid,
+        handsPlayed: 1,
+        hintsUsed: hintsUsed,
+        insuranceDecisions: insuranceDecisions,
+        bookCorrectDecisions: hand.bookCorrect,
+        bookTotalDecisions: hand.bookTotal,
+        handsWithDeviation: hand.deviated ? 1 : 0,
+        deviationWins:
+            hand.deviated && hand.outcome == HandOutcome.win ? 1 : 0,
+      );
+      await updateBankroll(uid, hand.bankrollAfter);
+    } catch (e, st) {
+      debugPrint('saveHandResult failed: $e\n$st');
+      rethrow;
+    }
+  }
+
+  Future<List<HandResult>> listRecentHands(String uid, {int limit = 30}) async {
+    final snap = await _userDoc(uid)
+        .collection('hands')
+        .orderBy('timestamp', descending: true)
+        .limit(limit)
+        .get();
+    return snap.docs.map((d) {
+      final m = d.data();
+      final rawDecisions = (m['decisions'] as List<dynamic>? ?? [])
+          .cast<Map<String, dynamic>>();
+      return HandResult(
+        mode: m['mode'] as String? ?? '',
+        outcome: HandOutcomeX.fromName(m['outcome'] as String?),
+        handKey: m['handKey'] as String? ?? '',
+        dealerUpcard: m['dealerUpcard'] as String? ?? '',
+        playerTotal: (m['playerTotal'] as num?)?.toInt() ?? 0,
+        dealerTotal: (m['dealerTotal'] as num?)?.toInt() ?? 0,
+        wager: (m['wager'] as num?)?.toInt() ?? 0,
+        decisions: rawDecisions.map(DecisionRecord.fromMap).toList(),
+        bankrollAfter: (m['bankrollAfter'] as num?)?.toDouble() ?? 0,
+        timestamp: DateTime.tryParse(m['timestamp'] as String? ?? '') ??
+            DateTime.now(),
+      );
+    }).toList();
   }
 
   Future<String> saveArcadeSession({
@@ -123,31 +189,5 @@ class UserRepository {
     return snap.docs
         .map((d) => ArcadeSessionSummary.fromMap(d.id, d.data()))
         .toList();
-  }
-
-  Future<List<DecisionRecord>> listSessionDecisions(
-    String uid,
-    String sessionId,
-  ) async {
-    final snap = await _userDoc(uid)
-        .collection('arcadeSessions')
-        .doc(sessionId)
-        .collection('decisions')
-        .orderBy('timestamp')
-        .get();
-    return snap.docs.map((d) {
-      final m = d.data();
-      return DecisionRecord(
-        handKey: m['handKey'] as String? ?? '',
-        dealerUpcard: m['dealerUpcard'] as String? ?? '',
-        playerAction: m['playerAction'] as String? ?? '',
-        correctAction: m['correctAction'] as String? ?? '',
-        isCorrect: m['isCorrect'] as bool? ?? false,
-        trueCountAtDecision:
-            (m['trueCountAtDecision'] as num?)?.toDouble() ?? 0,
-        timestamp: DateTime.tryParse(m['timestamp'] as String? ?? '') ??
-            DateTime.now(),
-      );
-    }).toList();
   }
 }

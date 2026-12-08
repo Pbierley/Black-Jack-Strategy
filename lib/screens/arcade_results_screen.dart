@@ -47,7 +47,8 @@ class ArcadeResultsScreen extends StatelessWidget {
             ),
           ),
           Text(
-            '$correct / $total decisions correct',
+            '$correct / $total decisions correct '
+            '(${total == 0 ? '0.0' : ((correct / total) * 100).toStringAsFixed(1)}%)',
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.white, fontSize: 18),
           ),
@@ -55,6 +56,12 @@ class ArcadeResultsScreen extends StatelessWidget {
           Text(
             'Hands played: $handsPlayed · Ending bankroll: '
             '${endingBankroll == endingBankroll.roundToDouble() ? endingBankroll.round() : endingBankroll.toStringAsFixed(1)}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Off-book decisions: ${decisions.where((d) => !d.isCorrect).length} / $total',
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.white70),
           ),

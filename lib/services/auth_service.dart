@@ -9,6 +9,8 @@ class AuthService {
 
   User? get currentUser => _auth.currentUser;
 
+  bool get isGuest => currentUser?.isAnonymous ?? false;
+
   Future<UserCredential> signIn({
     required String email,
     required String password,
@@ -27,6 +29,10 @@ class AuthService {
       email: email.trim(),
       password: password,
     );
+  }
+
+  Future<UserCredential> signInAsGuest() {
+    return _auth.signInAnonymously();
   }
 
   Future<void> signOut() => _auth.signOut();
