@@ -54,6 +54,8 @@ class UI extends StatefulWidget {
     required this.showSplit,
     required this.onIncreaseBet,
     required this.onDecreaseBet,
+    required this.onIncreaseBetBy,
+    required this.onAllIn,
     required this.onDeal,
     required this.onHit,
     required this.onStand,
@@ -89,6 +91,8 @@ class UI extends StatefulWidget {
   final bool showSplit;
   final VoidCallback onIncreaseBet;
   final VoidCallback onDecreaseBet;
+  final ValueChanged<int> onIncreaseBetBy;
+  final VoidCallback onAllIn;
   final VoidCallback onDeal;
   final VoidCallback onHit;
   final VoidCallback onStand;
@@ -191,6 +195,8 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
   bool get showSplit => widget.showSplit;
   VoidCallback get onIncreaseBet => widget.onIncreaseBet;
   VoidCallback get onDecreaseBet => widget.onDecreaseBet;
+  ValueChanged<int> get onIncreaseBetBy => widget.onIncreaseBetBy;
+  VoidCallback get onAllIn => widget.onAllIn;
   VoidCallback get onDeal => widget.onDeal;
   VoidCallback get onHit => widget.onHit;
   VoidCallback get onStand => widget.onStand;
@@ -1000,6 +1006,8 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                                           isBetting && !_isBankrollAnimating,
                                       onIncreaseBet: onIncreaseBet,
                                       onDecreaseBet: onDecreaseBet,
+                                      onIncreaseBetBy: onIncreaseBetBy,
+                                      onAllIn: onAllIn,
                                     ),
                                   ),
                                 ),
@@ -1026,6 +1034,8 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                                         isBetting && !_isBankrollAnimating,
                                     onIncreaseBet: onIncreaseBet,
                                     onDecreaseBet: onDecreaseBet,
+                                    onIncreaseBetBy: onIncreaseBetBy,
+                                    onAllIn: onAllIn,
                                   ),
                                 ),
                               ],
@@ -1233,6 +1243,8 @@ class _BettingPanel extends StatefulWidget {
     required this.isBetting,
     required this.onIncreaseBet,
     required this.onDecreaseBet,
+    required this.onIncreaseBetBy,
+    required this.onAllIn,
   });
 
   final double bankroll;
@@ -1243,6 +1255,8 @@ class _BettingPanel extends StatefulWidget {
   final bool isBetting;
   final VoidCallback onIncreaseBet;
   final VoidCallback onDecreaseBet;
+  final ValueChanged<int> onIncreaseBetBy;
+  final VoidCallback onAllIn;
 
   @override
   State<_BettingPanel> createState() => _BettingPanelState();
@@ -1271,6 +1285,19 @@ class _BettingPanelState extends State<_BettingPanel>
   final List<Offset> _placedChips = [];
   final List<_ChipFlight> _flights = [];
   int _queuedChipAnimations = 0;
+
+  Widget _betShortcut(String label, VoidCallback? onPressed) {
+    return TextButton(
+      style: TextButton.styleFrom(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(0, 40),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+      ),
+      onPressed: onPressed,
+      child: Text(label, maxLines: 1, style: const TextStyle(fontSize: 12)),
+    );
+  }
 
   @override
   void didUpdateWidget(covariant _BettingPanel oldWidget) {
@@ -1431,6 +1458,31 @@ class _BettingPanelState extends State<_BettingPanel>
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.add_circle_outline),
                   onPressed: widget.isBetting ? widget.onIncreaseBet : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: _betShortcut(
+                    '+20',
+                    widget.isBetting ? () => widget.onIncreaseBetBy(20) : null,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Expanded(
+                  child: _betShortcut(
+                    '+50',
+                    widget.isBetting ? () => widget.onIncreaseBetBy(50) : null,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Expanded(
+                  child: _betShortcut(
+                    'All In',
+                    widget.isBetting ? widget.onAllIn : null,
+                  ),
                 ),
               ],
             ),

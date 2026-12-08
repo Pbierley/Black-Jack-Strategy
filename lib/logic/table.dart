@@ -51,6 +51,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
 
   /// All decisions this shoe/session (arcade results + grading).
   final List<DecisionRecord> _sessionDecisions = [];
+
   /// Decisions for the current round only, flushed when the hand settles.
   final List<DecisionRecord> _roundDecisions = [];
   DateTime _arcadeStartedAt = DateTime.now();
@@ -107,7 +108,9 @@ class _BlackjackTableState extends State<BlackjackTable> {
         bankroll = profile.bankroll < minBet
             ? startingBankroll
             : profile.bankroll;
-        if (currentBet > bankroll) currentBet = bankroll.floor().clamp(minBet, bankroll.floor());
+        if (currentBet > bankroll) {
+          currentBet = bankroll.floor().clamp(minBet, bankroll.floor());
+        }
         _profileLoaded = true;
       });
     } catch (_) {
@@ -126,19 +129,25 @@ class _BlackjackTableState extends State<BlackjackTable> {
     }
   }
 
-  void _increaseBet() {
+  void _setBet(int requestedBet) {
     if (phase != GamePhase.betting) return;
-    if (currentBet + 1 <= bankroll) {
-      setState(() => currentBet++);
-    }
+    final maxBet = bankroll.floor();
+    if (maxBet < minBet) return;
+    final nextBet = requestedBet.clamp(minBet, maxBet).toInt();
+    if (nextBet == currentBet) return;
+    setState(() => currentBet = nextBet);
   }
 
-  void _decreaseBet() {
-    if (phase != GamePhase.betting) return;
-    if (currentBet > minBet) {
-      setState(() => currentBet--);
-    }
+  void _increaseBet() => _setBet(currentBet + 1);
+
+  void _decreaseBet() => _setBet(currentBet - 1);
+
+  void _increaseBetBy(int amount) {
+    if (amount <= 0) return;
+    _setBet(currentBet + amount);
   }
+
+  void _allIn() => _setBet(bankroll.floor());
 
   void _deal() {
     if (phase != GamePhase.betting) return;
@@ -210,8 +219,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
     } else {
       final active = hand ?? _activeHand;
       if (active == null) return;
-      final canDoubleNow =
-          active.cards.length == 2 && bankroll >= active.wager;
+      final canDoubleNow = active.cards.length == 2 && bankroll >= active.wager;
       final chart = correctActionFor(active, dealerHand[0]);
       final expected = resolvePlayableAction(chart, canDouble: canDoubleNow);
       record = DecisionRecord(
@@ -551,8 +559,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
     final lines = <String>[];
     final settled = <HandResult>[];
     _bankrollTransfers = [];
-    final dealerUp =
-        dealerHand.isEmpty ? '?' : dealerKeyFor(dealerHand[0]);
+    final dealerUp = dealerHand.isEmpty ? '?' : dealerKeyFor(dealerHand[0]);
 
     for (var i = 0; i < playerHands.length; i++) {
       final hand = playerHands[i];
@@ -756,8 +763,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
     final showSplit =
         hand != null &&
         hand.cards.length == 2 &&
-        hand.cards[0].rank.blackjackValue ==
-            hand.cards[1].rank.blackjackValue;
+        hand.cards[0].rank.blackjackValue == hand.cards[1].rank.blackjackValue;
     final canSplit =
         hand != null &&
         showSplit &&
@@ -792,6 +798,8 @@ class _BlackjackTableState extends State<BlackjackTable> {
       showSplit: showSplit,
       onIncreaseBet: _increaseBet,
       onDecreaseBet: _decreaseBet,
+      onIncreaseBetBy: _increaseBetBy,
+      onAllIn: _allIn,
       onDeal: _deal,
       onHit: _hit,
       onStand: _stand,

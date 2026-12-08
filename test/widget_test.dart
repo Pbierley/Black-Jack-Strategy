@@ -22,6 +22,8 @@ void main() {
     final dealerHand = [PlayingCard(Rank.six, Suit.clubs)];
     final shoe = Shoe();
     var dealClicks = 0;
+    final betIncrements = <int>[];
+    var allInClicks = 0;
 
     Widget gameUI({required bool isBetting, required bool showSplit}) {
       return MaterialApp(
@@ -52,6 +54,8 @@ void main() {
             showSplit: showSplit,
             onIncreaseBet: () {},
             onDecreaseBet: () {},
+            onIncreaseBetBy: betIncrements.add,
+            onAllIn: () => allInClicks++,
             onDeal: () => dealClicks++,
             onHit: () {},
             onStand: () {},
@@ -90,6 +94,11 @@ void main() {
     final dealLabel = find.text('Deal').last;
     await tester.tap(find.text('Deal').last);
     expect(dealClicks, 1);
+    await tester.tap(find.text('+20'));
+    await tester.tap(find.text('+50'));
+    await tester.tap(find.text('All In'));
+    expect(betIncrements, [20, 50]);
+    expect(allInClicks, 1);
     expect(tester.getCenter(dealLabel).dx, closeTo(400, 1));
     expect(
       tester.getCenter(find.text('Place a bet then deal')).dx,
@@ -185,6 +194,8 @@ void main() {
             showSplit: false,
             onIncreaseBet: () {},
             onDecreaseBet: () {},
+            onIncreaseBetBy: (_) {},
+            onAllIn: () {},
             onDeal: () {},
             onHit: () {},
             onStand: () {},
