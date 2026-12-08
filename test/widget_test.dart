@@ -147,13 +147,16 @@ void main() {
       find.textContaining('Running:'),
       find.textContaining('True:'),
     ];
+    // On phones the count sits above the dealer, fully inside the viewport.
     for (final label in shoeInfoLabels) {
+      final rect = tester.getRect(label);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(360));
       expect(
-        tester.getRect(label).left,
-        greaterThan(mobileDealerCard.right),
+        rect.bottom,
+        lessThanOrEqualTo(mobileDealerCard.top + 1),
         reason:
-            'Shoe label ${tester.getRect(label)} overlaps dealer card '
-            '$mobileDealerCard',
+            'Shoe label $rect should sit above dealer card $mobileDealerCard',
       );
     }
     expect(

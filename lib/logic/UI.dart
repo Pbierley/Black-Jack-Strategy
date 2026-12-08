@@ -961,41 +961,55 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                         children: [
                           SizedBox(
                             width: availableWidth,
-                            child: Stack(
-                              children: [
-                                Center(
-                                  child: _buildDealerSection(
-                                    textTheme,
-                                    dealerTotalText,
-                                    dealerCardWidth,
-                                  ),
-                                ),
-                                Align(
-                                  alignment: Alignment.topRight,
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
+                            child: constraints.maxWidth < 600
+                                ? Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
                                     children: [
-                                      // Invisible deal origin for card flight animations.
+                                      // Keep count fully on-screen on phones
+                                      // (old +64px nudge was clipping True count).
+                                      Align(
+                                        alignment: Alignment.centerRight,
+                                        child: _buildShoeInfo(fontSize: 11),
+                                      ),
                                       SizedBox(
                                         key: _shoeKey,
                                         width: 1,
                                         height: 1,
                                       ),
-                                      Transform.translate(
-                                        offset: constraints.maxWidth < 600
-                                            ? const Offset(64, 0)
-                                            : Offset.zero,
-                                        child: _buildShoeInfo(
-                                          fontSize: constraints.maxWidth < 600
-                                              ? 11
-                                              : null,
+                                      _buildDealerSection(
+                                        textTheme,
+                                        dealerTotalText,
+                                        dealerCardWidth,
+                                      ),
+                                    ],
+                                  )
+                                : Stack(
+                                    children: [
+                                      Center(
+                                        child: _buildDealerSection(
+                                          textTheme,
+                                          dealerTotalText,
+                                          dealerCardWidth,
+                                        ),
+                                      ),
+                                      Align(
+                                        alignment: Alignment.topRight,
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.end,
+                                          children: [
+                                            SizedBox(
+                                              key: _shoeKey,
+                                              width: 1,
+                                              height: 1,
+                                            ),
+                                            _buildShoeInfo(),
+                                          ],
                                         ),
                                       ),
                                     ],
                                   ),
-                                ),
-                              ],
-                            ),
                           ),
                           const SizedBox(height: 12),
 
