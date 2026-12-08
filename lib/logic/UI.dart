@@ -881,7 +881,7 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
             style: const TextStyle(color: Colors.white),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final availableWidth = constraints.maxWidth - 32;
+                final availableWidth = math.max(0.0, constraints.maxWidth - 32);
                 final isWide = constraints.maxWidth >= 700;
                 final hasSidePanels = constraints.maxWidth >= 900;
                 final handCount = playerHands.isEmpty ? 1 : playerHands.length;
@@ -905,19 +905,23 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                             (4.4 + estimatedRows * 1.45))
                         .clamp(36.0, 112.0)
                         .toDouble();
-                final dealerRowWidth =
-                    availableWidth - (maxDealerCards - 1) * 6;
-                final dealerCardWidth =
-                    heightBasedCardWidth < dealerRowWidth / maxDealerCards
-                    ? heightBasedCardWidth
-                    : dealerRowWidth / maxDealerCards;
-                final widthBasedPlayerCard =
-                    (handWidth - 32 - (maxPlayerCardsPerRow - 1) * 6) /
-                    maxPlayerCardsPerRow;
-                final playerCardWidth =
-                    heightBasedCardWidth < widthBasedPlayerCard
-                    ? heightBasedCardWidth
-                    : widthBasedPlayerCard;
+                final dealerRowWidth = math.max(
+                  0.0,
+                  availableWidth - (maxDealerCards - 1) * 6,
+                );
+                final dealerCardWidth = math.min(
+                  heightBasedCardWidth,
+                  dealerRowWidth / maxDealerCards,
+                );
+                final widthBasedPlayerCard = math.max(
+                  0.0,
+                  (handWidth - 32 - (maxPlayerCardsPerRow - 1) * 6) /
+                      maxPlayerCardsPerRow,
+                );
+                final playerCardWidth = math.min(
+                  heightBasedCardWidth,
+                  widthBasedPlayerCard,
+                );
 
                 return FittedBox(
                   fit: BoxFit.scaleDown,

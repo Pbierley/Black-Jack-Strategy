@@ -158,6 +158,11 @@ void main() {
       tester.getTopLeft(shoeInfoLabels[2]).dy,
       greaterThan(tester.getTopLeft(shoeInfoLabels[1]).dy),
     );
+
+    tester.view.physicalSize = const Size(1.3, 700);
+    await tester.pumpWidget(gameUI(isBetting: false, showSplit: true));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('bankroll changes as unit chips reach the bank', (tester) async {
