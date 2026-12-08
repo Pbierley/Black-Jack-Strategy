@@ -1,5 +1,7 @@
 import 'package:blackjack/logic/table.dart';
+import 'package:blackjack/models/house_rules.dart';
 import 'package:blackjack/models/play_mode.dart';
+import 'package:blackjack/screens/house_rules_screen.dart';
 import 'package:blackjack/screens/stats_screen.dart';
 import 'package:blackjack/services/auth_service.dart';
 import 'package:blackjack/services/user_repository.dart';
@@ -18,6 +20,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _users = UserRepository();
   double? _bankroll;
+  HouseRules _rules = HouseRules.defaults;
   String? _error;
 
   @override
@@ -35,7 +38,10 @@ class _HomeScreenState extends State<HomeScreen> {
         isGuest: widget.user.isAnonymous,
       );
       if (!mounted) return;
-      setState(() => _bankroll = profile.bankroll);
+      setState(() {
+        _bankroll = profile.bankroll;
+        _rules = profile.houseRules;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e.toString());
@@ -47,11 +53,20 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute(
         builder: (_) => Scaffold(
           appBar: AppBar(
-            title: Text(mode == PlayMode.training ? 'Training' : 'Arcade'),
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(mode == PlayMode.training ? 'Training' : 'Arcade'),
+                Text(
+                  _rules.summaryLine,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
             backgroundColor: const Color(0xFF0F5530),
             foregroundColor: Colors.white,
           ),
-          body: BlackjackTable(mode: mode),
+          body: BlackjackTable(mode: mode, rules: _rules),
         ),
       ),
     );
@@ -90,6 +105,11 @@ class _HomeScreenState extends State<HomeScreen> {
               style: const TextStyle(color: Colors.white70),
             ),
           ],
+          const SizedBox(height: 4),
+          Text(
+            _rules.summaryLine,
+            style: const TextStyle(color: Color(0xFFE8C872), fontSize: 13),
+          ),
           if (_error != null) ...[
             const SizedBox(height: 8),
             Text(_error!, style: const TextStyle(color: Colors.redAccent)),
@@ -110,6 +130,22 @@ class _HomeScreenState extends State<HomeScreen> {
                 'accuracy is scored at the end.',
             icon: Icons.sports_esports_outlined,
             onTap: () => _openMode(PlayMode.arcade),
+          ),
+          const SizedBox(height: 12),
+          _ModeCard(
+            title: 'House Rules',
+            subtitle:
+                'Decks, soft 17, payout, DAS, surrender, and more. Hints and '
+                'grading follow your selection.',
+            icon: Icons.tune,
+            onTap: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => HouseRulesScreen(uid: widget.user.uid),
+                ),
+              );
+              await _load();
+            },
           ),
           const SizedBox(height: 12),
           _ModeCard(

@@ -1,4 +1,5 @@
 import 'package:blackjack/models/decision_record.dart';
+import 'package:blackjack/models/house_rules.dart';
 import 'package:blackjack/models/user_profile.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
@@ -53,6 +54,18 @@ class UserRepository {
 
   Future<void> updateBankroll(String uid, double bankroll) {
     return _userDoc(uid).update({'bankroll': bankroll});
+  }
+
+  Future<HouseRules> getHouseRules(String uid) async {
+    final profile = await getProfile(uid);
+    return profile?.houseRules ?? HouseRules.defaults;
+  }
+
+  Future<void> saveHouseRules(String uid, HouseRules rules) {
+    return _userDoc(uid).set(
+      {'houseRules': rules.toMap()},
+      SetOptions(merge: true),
+    );
   }
 
   Future<void> bumpTrainingStats(

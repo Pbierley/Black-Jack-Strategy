@@ -30,6 +30,7 @@ class UI extends StatelessWidget {
     required this.canAct,
     required this.canDouble,
     required this.canSplit,
+    this.canSurrender = false,
     required this.onIncreaseBet,
     required this.onDecreaseBet,
     required this.onDeal,
@@ -37,6 +38,7 @@ class UI extends StatelessWidget {
     required this.onStand,
     required this.onDouble,
     required this.onSplit,
+    this.onSurrender,
     required this.hintText,
     required this.onHintUsed,
     required this.onRestart,
@@ -61,6 +63,7 @@ class UI extends StatelessWidget {
   final bool canAct;
   final bool canDouble;
   final bool canSplit;
+  final bool canSurrender;
   final VoidCallback onIncreaseBet;
   final VoidCallback onDecreaseBet;
   final VoidCallback onDeal;
@@ -68,6 +71,7 @@ class UI extends StatelessWidget {
   final VoidCallback onStand;
   final VoidCallback onDouble;
   final VoidCallback onSplit;
+  final VoidCallback? onSurrender;
   final String Function() hintText;
   final VoidCallback onHintUsed;
   final VoidCallback onRestart;
@@ -413,6 +417,11 @@ class UI extends StatelessWidget {
           onPressed: canSplit ? onSplit : null,
           child: const Text('Split'),
         ),
+        if (canSurrender || onSurrender != null)
+          ElevatedButton(
+            onPressed: canSurrender ? onSurrender : null,
+            child: const Text('Surrender'),
+          ),
         if (showAids) ...[
           OutlinedButton.icon(
             onPressed: canAct || isInsuranceOffer

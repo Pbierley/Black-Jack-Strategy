@@ -1,3 +1,5 @@
+import 'package:blackjack/models/house_rules.dart';
+
 class TrainingStats {
   const TrainingStats({
     this.handsPlayed = 0,
@@ -64,6 +66,7 @@ class UserProfile {
     this.bankroll = 100,
     this.trainingStats = const TrainingStats(),
     this.isGuest = false,
+    this.houseRules = HouseRules.defaults,
   });
 
   final String uid;
@@ -73,6 +76,7 @@ class UserProfile {
   final double bankroll;
   final TrainingStats trainingStats;
   final bool isGuest;
+  final HouseRules houseRules;
 
   factory UserProfile.fromMap(String uid, Map<String, dynamic> map) {
     return UserProfile(
@@ -86,6 +90,9 @@ class UserProfile {
         map['trainingStats'] as Map<String, dynamic>?,
       ),
       isGuest: map['isGuest'] as bool? ?? false,
+      houseRules: HouseRules.fromMap(
+        map['houseRules'] as Map<String, dynamic>?,
+      ),
     );
   }
 
@@ -96,6 +103,7 @@ class UserProfile {
     'bankroll': bankroll,
     'trainingStats': trainingStats.toMap(),
     'isGuest': isGuest,
+    'houseRules': houseRules.toMap(),
   };
 }
 
