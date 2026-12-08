@@ -39,9 +39,12 @@ class _BlackjackTableState extends State<BlackjackTable> {
   List<PlayerHand> playerHands = [];
   int activeHandIndex = 0;
   List<PlayingCard> dealerHand = [];
+  List<BankrollTransfer> _bankrollTransfers = [];
+  int _nextBankrollTransferId = 0;
 
   double bankroll = startingBankroll;
   int currentBet = minBet;
+  double _insuranceWager = 0;
 
   GamePhase phase = GamePhase.betting;
   String message = 'Place your bet and press Deal.';
@@ -59,6 +62,20 @@ class _BlackjackTableState extends State<BlackjackTable> {
 
   bool get _isArcade => widget.mode == PlayMode.arcade;
   bool get _isTraining => widget.mode == PlayMode.training;
+  double get _committedWagers =>
+      playerHands.fold<double>(0, (total, hand) => total + hand.wager) +
+      _insuranceWager;
+
+  BankrollTransfer _newBankrollTransfer({
+    required int lineIndex,
+    required double amount,
+    required bool isGain,
+  }) => BankrollTransfer(
+    id: _nextBankrollTransferId++,
+    lineIndex: lineIndex,
+    amount: amount,
+    isGain: isGain,
+  );
 
   PlayerHand? get _activeHand {
     if (phase != GamePhase.playerTurn) return null;
@@ -143,6 +160,8 @@ class _BlackjackTableState extends State<BlackjackTable> {
 
     setState(() {
       final wager = currentBet;
+      _bankrollTransfers = [];
+      _insuranceWager = 0;
       bankroll -= wager;
       playerHands = [
         PlayerHand([shoe.drawCard(), shoe.drawCard()], wager),
@@ -224,14 +243,28 @@ class _BlackjackTableState extends State<BlackjackTable> {
       final cost = _insuranceCost;
       final dealerBlackjack = handValue(dealerHand) == 21;
       String? insuranceLine;
+      BankrollTransfer? insuranceTransfer;
       if (take) {
         bankroll -= cost;
+        _insuranceWager = cost;
         if (dealerBlackjack) {
           bankroll += cost * 3;
           insuranceLine = 'Insurance pays 2 to 1! +${formatUnits(cost * 2)}';
+          insuranceTransfer = _newBankrollTransfer(
+            lineIndex: 0,
+            amount: cost * 2,
+            isGain: true,
+          );
         } else {
           insuranceLine = 'Insurance lost. -${formatUnits(cost)}';
+          insuranceTransfer = _newBankrollTransfer(
+            lineIndex: 0,
+            amount: cost,
+            isGain: false,
+          );
         }
+      } else {
+        _insuranceWager = 0;
       }
 
       if (dealerBlackjack || playerHands[0].total == 21) {
@@ -242,7 +275,20 @@ class _BlackjackTableState extends State<BlackjackTable> {
         message =
             'Dealer has no blackjack. Your move — Hit, Stand, Double, or Split.';
       }
-      if (insuranceLine != null) message = '$insuranceLine\n$message';
+      if (insuranceLine != null) {
+        message = '$insuranceLine\n$message';
+        _insuranceWager = 0;
+        _bankrollTransfers = [
+          insuranceTransfer!,
+          for (final transfer in _bankrollTransfers)
+            BankrollTransfer(
+              id: transfer.id,
+              lineIndex: transfer.lineIndex + 1,
+              amount: transfer.amount,
+              isGain: transfer.isGain,
+            ),
+        ];
+      }
     });
   }
 
@@ -504,6 +550,7 @@ class _BlackjackTableState extends State<BlackjackTable> {
     final onlyOneHand = playerHands.length == 1;
     final lines = <String>[];
     final settled = <HandResult>[];
+    _bankrollTransfers = [];
     final dealerUp =
         dealerHand.isEmpty ? '?' : dealerKeyFor(dealerHand[0]);
 
@@ -513,6 +560,9 @@ class _BlackjackTableState extends State<BlackjackTable> {
       final isNatural =
           onlyOneHand && hand.cards.length == 2 && playerTotal == 21;
       final label = playerHands.length > 1 ? 'Hand ${i + 1}: ' : '';
+      final lineIndex = lines.length;
+      var transferAmount = 0.0;
+      var transferIsGain = false;
       late final HandOutcome outcome;
 
       if (isNatural && dealerBlackjack) {
@@ -523,30 +573,49 @@ class _BlackjackTableState extends State<BlackjackTable> {
         final winnings = hand.wager * 1.5;
         bankroll += hand.wager + winnings;
         outcome = HandOutcome.win;
+        transferAmount = winnings;
+        transferIsGain = true;
         lines.add('${label}Blackjack! +${formatUnits(winnings)}');
       } else if (dealerBlackjack) {
         outcome = HandOutcome.loss;
+        transferAmount = hand.wager.toDouble();
         lines.add('${label}Dealer blackjack. -${hand.wager}');
       } else if (playerTotal > 21) {
         outcome = HandOutcome.loss;
+        transferAmount = hand.wager.toDouble();
         lines.add('${label}Bust. -${hand.wager}');
       } else if (dealerTotal > 21) {
         bankroll += hand.wager * 2;
         outcome = HandOutcome.win;
+        transferAmount = hand.wager.toDouble();
+        transferIsGain = true;
         lines.add('${label}Dealer busts! +${hand.wager}');
       } else if (dealerTotal > playerTotal) {
         outcome = HandOutcome.loss;
+        transferAmount = hand.wager.toDouble();
         lines.add(
           '${label}Dealer wins $dealerTotal-$playerTotal. -${hand.wager}',
         );
       } else if (playerTotal > dealerTotal) {
         bankroll += hand.wager * 2;
         outcome = HandOutcome.win;
+        transferAmount = hand.wager.toDouble();
+        transferIsGain = true;
         lines.add('${label}You win $playerTotal-$dealerTotal! +${hand.wager}');
       } else {
         bankroll += hand.wager;
         outcome = HandOutcome.push;
         lines.add('${label}Push at $playerTotal.');
+      }
+
+      if (transferAmount > 0) {
+        _bankrollTransfers.add(
+          _newBankrollTransfer(
+            lineIndex: lineIndex,
+            amount: transferAmount,
+            isGain: transferIsGain,
+          ),
+        );
       }
 
       final handDecisions = _roundDecisions
@@ -597,6 +666,8 @@ class _BlackjackTableState extends State<BlackjackTable> {
       _persistBankroll();
     }
 
+    currentBet = minBet;
+    _insuranceWager = 0;
     if (bankroll < minBet) {
       phase = GamePhase.gameOver;
       message += _isArcade
@@ -607,7 +678,6 @@ class _BlackjackTableState extends State<BlackjackTable> {
       }
     } else {
       phase = GamePhase.betting;
-      if (currentBet > bankroll) currentBet = bankroll.floor();
     }
   }
 
@@ -659,6 +729,8 @@ class _BlackjackTableState extends State<BlackjackTable> {
       dealerHand = [];
       bankroll = startingBankroll;
       currentBet = minBet;
+      _insuranceWager = 0;
+      _bankrollTransfers = [];
       phase = GamePhase.betting;
       message = 'Place your bet and press Deal.';
       _sessionDecisions.clear();
@@ -694,6 +766,12 @@ class _BlackjackTableState extends State<BlackjackTable> {
       activeHandIndex: activeHandIndex,
       dealerHand: dealerHand,
       bankroll: bankroll,
+      committedWagers: _committedWagers,
+      isRoundActive:
+          phase == GamePhase.insurance ||
+          phase == GamePhase.playerTurn ||
+          phase == GamePhase.dealerTurn,
+      bankrollTransfers: _bankrollTransfers,
       currentBet: currentBet,
       message: message,
       shoe: shoe,

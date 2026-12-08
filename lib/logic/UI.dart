@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:blackjack/logic/card.dart';
@@ -12,6 +13,20 @@ String formatUnits(num units) => units == units.roundToDouble()
     ? units.round().toString()
     : units.toStringAsFixed(1);
 
+class BankrollTransfer {
+  const BankrollTransfer({
+    required this.id,
+    required this.lineIndex,
+    required this.amount,
+    required this.isGain,
+  });
+
+  final int id;
+  final int lineIndex;
+  final double amount;
+  final bool isGain;
+}
+
 class UI extends StatefulWidget {
   const UI({
     super.key,
@@ -19,6 +34,9 @@ class UI extends StatefulWidget {
     required this.activeHandIndex,
     required this.dealerHand,
     required this.bankroll,
+    required this.committedWagers,
+    required this.isRoundActive,
+    required this.bankrollTransfers,
     required this.currentBet,
     required this.message,
     required this.shoe,
@@ -50,6 +68,9 @@ class UI extends StatefulWidget {
   final int activeHandIndex;
   final List<PlayingCard> dealerHand;
   final double bankroll;
+  final double committedWagers;
+  final bool isRoundActive;
+  final List<BankrollTransfer> bankrollTransfers;
   final int currentBet;
   final String message;
   final Shoe shoe;
@@ -100,21 +121,54 @@ class _CardFlight {
   final double height;
 }
 
+class _MoneyFlight {
+  const _MoneyFlight({
+    required this.controller,
+    required this.start,
+    required this.end,
+  });
+
+  final AnimationController controller;
+  final Offset start;
+  final Offset end;
+}
+
+class _PendingMoneyChip {
+  const _PendingMoneyChip({
+    required this.start,
+    required this.end,
+    required this.amount,
+    required this.isGain,
+  });
+
+  final Offset start;
+  final Offset end;
+  final double amount;
+  final bool isGain;
+}
+
 class _UIState extends State<UI> with TickerProviderStateMixin {
   final _rootKey = GlobalKey();
   final _shoeKey = GlobalKey();
+  final _bankrollTextKey = GlobalKey();
+  final List<GlobalKey> _statusLineKeys = [];
   final Map<PlayingCard, GlobalKey> _cardKeys = Map.identity();
   final Set<PlayingCard> _knownCards = Set.identity();
   final Set<PlayingCard> _cardsInFlight = Set.identity();
   final Set<PlayingCard> _newlyLandedCards = Set.identity();
   final List<PlayingCard> _pendingCards = [];
   final List<_CardFlight> _cardFlights = [];
+  final Set<int> _seenTransferIds = {};
+  final List<_PendingMoneyChip> _pendingMoneyChips = [];
+  final List<_MoneyFlight> _moneyFlights = [];
+  Timer? _moneyChipLaunchTimer;
+  late double _displayedBankroll;
+  bool _isBankrollAnimating = false;
   bool _isAnimatingCard = false;
 
   List<PlayerHand> get playerHands => widget.playerHands;
   int get activeHandIndex => widget.activeHandIndex;
   List<PlayingCard> get dealerHand => widget.dealerHand;
-  double get bankroll => widget.bankroll;
   int get currentBet => widget.currentBet;
   String get message => widget.message;
   Shoe get shoe => widget.shoe;
@@ -142,11 +196,14 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
   bool get showAids => widget.showAids;
 
   bool get _holeCardHidden => isPlayerTurn || isInsuranceOffer;
+  double get _bankrollTarget =>
+      widget.bankroll + (widget.isRoundActive ? widget.committedWagers : 0);
 
   @override
   void initState() {
     super.initState();
     _knownCards.addAll(_currentCards());
+    _displayedBankroll = _bankrollTarget;
   }
 
   @override
@@ -171,6 +228,18 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
       _cardsInFlight.addAll(newlyDealt);
       _pendingCards.addAll(newlyDealt);
       WidgetsBinding.instance.addPostFrameCallback((_) => _animateNextCard());
+    }
+
+    final newTransfers = widget.bankrollTransfers
+        .where((transfer) => _seenTransferIds.add(transfer.id))
+        .toList();
+    if (newTransfers.isNotEmpty) {
+      _isBankrollAnimating = true;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _startBankrollTransfers(newTransfers),
+      );
+    } else if (_moneyFlights.isEmpty && _pendingMoneyChips.isEmpty) {
+      _displayedBankroll = _bankrollTarget;
     }
   }
 
@@ -263,9 +332,124 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
     setState(() => _newlyLandedCards.remove(card));
   }
 
+  GlobalKey _statusLineKey(int index) {
+    while (_statusLineKeys.length <= index) {
+      _statusLineKeys.add(GlobalKey());
+    }
+    return _statusLineKeys[index];
+  }
+
+  List<double> _chipAmounts(double amount) {
+    final amounts = <double>[];
+    var remaining = amount;
+    while (remaining >= 1) {
+      amounts.add(1);
+      remaining -= 1;
+    }
+    if (remaining > 0.001) amounts.add(remaining);
+    return amounts;
+  }
+
+  void _startBankrollTransfers(List<BankrollTransfer> transfers) {
+    if (!mounted) return;
+    final rootObject = _rootKey.currentContext?.findRenderObject();
+    final bankrollObject = _bankrollTextKey.currentContext?.findRenderObject();
+    if (rootObject is! RenderBox || bankrollObject is! RenderBox) {
+      _finishBankrollAnimation();
+      return;
+    }
+
+    final bankrollCenter = rootObject.globalToLocal(
+      bankrollObject.localToGlobal(bankrollObject.size.center(Offset.zero)),
+    );
+    for (final transfer in transfers) {
+      if (transfer.lineIndex >= _statusLineKeys.length) continue;
+      final lineObject = _statusLineKey(
+        transfer.lineIndex,
+      ).currentContext?.findRenderObject();
+      if (lineObject is! RenderBox) continue;
+      final lineCenter = rootObject.globalToLocal(
+        lineObject.localToGlobal(lineObject.size.center(Offset.zero)),
+      );
+      final amounts = _chipAmounts(transfer.amount);
+      for (var i = 0; i < amounts.length; i++) {
+        final offset = Offset((i % 5 - 2) * 7.0, (i ~/ 5) * 6.0);
+        _pendingMoneyChips.add(
+          _PendingMoneyChip(
+            start: (transfer.isGain ? lineCenter : bankrollCenter) + offset,
+            end: (transfer.isGain ? bankrollCenter : lineCenter) - offset,
+            amount: amounts[i],
+            isGain: transfer.isGain,
+          ),
+        );
+      }
+    }
+
+    if (_pendingMoneyChips.isEmpty) {
+      _finishBankrollAnimation();
+    } else {
+      _launchNextMoneyChip();
+    }
+  }
+
+  void _launchNextMoneyChip() {
+    if (!mounted || _pendingMoneyChips.isEmpty) return;
+    final chip = _pendingMoneyChips.removeAt(0);
+    final flight = _MoneyFlight(
+      controller: AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 420),
+      ),
+      start: chip.start,
+      end: chip.end,
+    );
+
+    setState(() {
+      if (!chip.isGain) _displayedBankroll -= chip.amount;
+      _moneyFlights.add(flight);
+    });
+    flight.controller
+      ..addStatusListener((status) {
+        if (status != AnimationStatus.completed) return;
+        if (mounted) {
+          setState(() {
+            _moneyFlights.remove(flight);
+            if (chip.isGain) _displayedBankroll += chip.amount;
+          });
+          _finishBankrollAnimationIfIdle();
+        }
+        flight.controller.dispose();
+      })
+      ..forward();
+
+    if (_pendingMoneyChips.isNotEmpty) {
+      _moneyChipLaunchTimer = Timer(const Duration(milliseconds: 70), () {
+        _moneyChipLaunchTimer = null;
+        _launchNextMoneyChip();
+      });
+    }
+  }
+
+  void _finishBankrollAnimationIfIdle() {
+    if (_pendingMoneyChips.isNotEmpty || _moneyFlights.isNotEmpty) return;
+    _finishBankrollAnimation();
+  }
+
+  void _finishBankrollAnimation() {
+    if (!mounted) return;
+    setState(() {
+      _displayedBankroll = _bankrollTarget;
+      _isBankrollAnimating = false;
+    });
+  }
+
   @override
   void dispose() {
+    _moneyChipLaunchTimer?.cancel();
     for (final flight in _cardFlights) {
+      flight.controller.dispose();
+    }
+    for (final flight in _moneyFlights) {
       flight.controller.dispose();
     }
     super.dispose();
@@ -496,11 +680,19 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
   }
 
   Widget _buildStatus() {
+    final lines = message.split('\n');
     return Center(
-      child: Text(
-        message,
-        textAlign: TextAlign.center,
-        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < lines.length; i++)
+            Text(
+              key: _statusLineKey(i),
+              lines[i],
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+        ],
       ),
     );
   }
@@ -513,32 +705,34 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
       children: [
         if (isInsuranceOffer) ...[
           ElevatedButton(
-            onPressed: canInsure ? onTakeInsurance : null,
+            onPressed: canInsure && !_isBankrollAnimating
+                ? onTakeInsurance
+                : null,
             child: Text('Insurance (${formatUnits(insuranceCost)})'),
           ),
           ElevatedButton(
-            onPressed: onDeclineInsurance,
+            onPressed: _isBankrollAnimating ? null : onDeclineInsurance,
             child: const Text('No Insurance'),
           ),
         ],
         ElevatedButton(
-          onPressed: canDeal ? onDeal : null,
+          onPressed: canDeal && !_isBankrollAnimating ? onDeal : null,
           child: const Text('Deal'),
         ),
         ElevatedButton(
-          onPressed: canAct ? onHit : null,
+          onPressed: canAct && !_isBankrollAnimating ? onHit : null,
           child: const Text('Hit'),
         ),
         ElevatedButton(
-          onPressed: canAct ? onStand : null,
+          onPressed: canAct && !_isBankrollAnimating ? onStand : null,
           child: const Text('Stand'),
         ),
         ElevatedButton(
-          onPressed: canDouble ? onDouble : null,
+          onPressed: canDouble && !_isBankrollAnimating ? onDouble : null,
           child: const Text('Double'),
         ),
         ElevatedButton(
-          onPressed: canSplit ? onSplit : null,
+          onPressed: canSplit && !_isBankrollAnimating ? onSplit : null,
           child: const Text('Split'),
         ),
         if (showAids) ...[
@@ -675,9 +869,11 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                                 SizedBox(
                                   width: 150,
                                   child: _BettingPanel(
-                                    bankroll: bankroll,
+                                    bankroll: _displayedBankroll,
+                                    bankrollKey: _bankrollTextKey,
                                     currentBet: currentBet,
-                                    isBetting: isBetting,
+                                    isBetting:
+                                        isBetting && !_isBankrollAnimating,
                                     onIncreaseBet: onIncreaseBet,
                                     onDecreaseBet: onDecreaseBet,
                                   ),
@@ -706,9 +902,11 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                               children: [
                                 Expanded(
                                   child: _BettingPanel(
-                                    bankroll: bankroll,
+                                    bankroll: _displayedBankroll,
+                                    bankrollKey: _bankrollTextKey,
                                     currentBet: currentBet,
-                                    isBetting: isBetting,
+                                    isBetting:
+                                        isBetting && !_isBankrollAnimating,
                                     onIncreaseBet: onIncreaseBet,
                                     onDecreaseBet: onDecreaseBet,
                                   ),
@@ -763,6 +961,22 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
               card: flight.card.pkgCard,
               showBack: true,
             ),
+          ),
+        for (final flight in _moneyFlights)
+          AnimatedBuilder(
+            animation: flight.controller,
+            builder: (context, child) {
+              final progress = Curves.easeInOut.transform(
+                flight.controller.value,
+              );
+              final position = Offset.lerp(flight.start, flight.end, progress)!;
+              return Positioned(
+                left: position.dx - 14,
+                top: position.dy - 14,
+                child: child!,
+              );
+            },
+            child: Image.asset('lib/assets/Chip.png', width: 28, height: 28),
           ),
       ],
     );
@@ -835,6 +1049,7 @@ class _DealtCardState extends State<_DealtCard> {
 class _BettingPanel extends StatefulWidget {
   const _BettingPanel({
     required this.bankroll,
+    required this.bankrollKey,
     required this.currentBet,
     required this.isBetting,
     required this.onIncreaseBet,
@@ -842,6 +1057,7 @@ class _BettingPanel extends StatefulWidget {
   });
 
   final double bankroll;
+  final GlobalKey bankrollKey;
   final int currentBet;
   final bool isBetting;
   final VoidCallback onIncreaseBet;
@@ -870,7 +1086,6 @@ class _BettingPanelState extends State<_BettingPanel>
   static const _chipSize = 28.0;
   final _random = math.Random();
   final _panelKey = GlobalKey();
-  final _bankrollKey = GlobalKey();
   final _chipAreaKey = GlobalKey();
   final List<Offset> _placedChips = [];
   final List<_ChipFlight> _flights = [];
@@ -880,17 +1095,21 @@ class _BettingPanelState extends State<_BettingPanel>
   void didUpdateWidget(covariant _BettingPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.currentBet > oldWidget.currentBet) {
-      _queuedChipAnimations++;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _queuedChipAnimations == 0) return;
-        _queuedChipAnimations--;
-        _animateChip();
-      });
+      for (var i = 0; i < widget.currentBet - oldWidget.currentBet; i++) {
+        _queuedChipAnimations++;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _queuedChipAnimations == 0) return;
+          _queuedChipAnimations--;
+          _animateChip();
+        });
+      }
     } else if (widget.currentBet < oldWidget.currentBet) {
-      if (_queuedChipAnimations > 0) {
-        _queuedChipAnimations--;
-      } else {
-        _removeChip();
+      for (var i = 0; i < oldWidget.currentBet - widget.currentBet; i++) {
+        if (_queuedChipAnimations > 0) {
+          _queuedChipAnimations--;
+        } else {
+          _removeChip();
+        }
       }
     }
   }
@@ -908,7 +1127,7 @@ class _BettingPanelState extends State<_BettingPanel>
   void _animateChip() {
     if (!mounted) return;
     final panelBox = _panelKey.currentContext?.findRenderObject();
-    final bankrollBox = _bankrollKey.currentContext?.findRenderObject();
+    final bankrollBox = widget.bankrollKey.currentContext?.findRenderObject();
     final chipAreaBox = _chipAreaKey.currentContext?.findRenderObject();
     if (panelBox is! RenderBox ||
         bankrollBox is! RenderBox ||
@@ -972,7 +1191,7 @@ class _BettingPanelState extends State<_BettingPanel>
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              key: _bankrollKey,
+              key: widget.bankrollKey,
               'Bankroll: ${formatUnits(widget.bankroll)} units',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
               textAlign: TextAlign.center,
