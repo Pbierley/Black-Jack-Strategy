@@ -671,23 +671,29 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildShoeInfo() {
+  Widget _buildShoeInfo({double? fontSize}) {
     if (!showAids) {
       return const SizedBox.shrink();
     }
+    final style = TextStyle(color: Colors.white70, fontSize: fontSize);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.end,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           'Cards: ${shoe.cardsRemaining} / ${shoe.totalCards}',
-          textAlign: TextAlign.left,
-          style: const TextStyle(color: Colors.white70),
+          textAlign: TextAlign.right,
+          style: style,
         ),
         Text(
-          'Running: ${shoe.runningCount}  True: ${shoe.trueCount.toStringAsFixed(2)}',
-          textAlign: TextAlign.left,
-          style: const TextStyle(color: Colors.white70),
+          'Running: ${shoe.runningCount}',
+          textAlign: TextAlign.right,
+          style: style,
+        ),
+        Text(
+          'True: ${shoe.trueCount.toStringAsFixed(2)}',
+          textAlign: TextAlign.right,
+          style: style,
         ),
       ],
     );
@@ -941,7 +947,16 @@ class _UIState extends State<UI> with TickerProviderStateMixin {
                                         fit: BoxFit.contain,
                                       ),
                                       const SizedBox(height: 4),
-                                      _buildShoeInfo(),
+                                      Transform.translate(
+                                        offset: constraints.maxWidth < 600
+                                            ? const Offset(64, 0)
+                                            : Offset.zero,
+                                        child: _buildShoeInfo(
+                                          fontSize: constraints.maxWidth < 600
+                                              ? 11
+                                              : null,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ),

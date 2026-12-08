@@ -124,6 +124,31 @@ void main() {
       greaterThan(tester.getBottomRight(shoeImage).dy),
     );
     expect(tester.getCenter(shoeImage).dx, greaterThan(650));
+
+    tester.view.physicalSize = const Size(360, 700);
+    await tester.pumpWidget(gameUI(isBetting: false, showSplit: true));
+    await tester.pump();
+    final mobileDealerCard = tester.getRect(
+      find.byType(pcw.PlayingCardView).first,
+    );
+    final shoeInfoLabels = [
+      find.textContaining('Cards:'),
+      find.textContaining('Running:'),
+      find.textContaining('True:'),
+    ];
+    for (final label in shoeInfoLabels) {
+      expect(
+        tester.getRect(label).left,
+        greaterThan(mobileDealerCard.right),
+        reason:
+            'Shoe label ${tester.getRect(label)} overlaps dealer card '
+            '$mobileDealerCard; shoe image ${tester.getRect(shoeImage)}',
+      );
+    }
+    expect(
+      tester.getTopLeft(shoeInfoLabels[2]).dy,
+      greaterThan(tester.getTopLeft(shoeInfoLabels[1]).dy),
+    );
   });
 
   testWidgets('bankroll changes as unit chips reach the bank', (tester) async {
