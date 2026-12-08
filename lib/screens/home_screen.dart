@@ -32,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> {
         uid: widget.user.uid,
         email: widget.user.email ?? '',
         displayName: widget.user.displayName ?? '',
+        isGuest: widget.user.isAnonymous,
       );
       if (!mounted) return;
       setState(() => _bankroll = profile.bankroll);
@@ -77,7 +78,9 @@ class _HomeScreenState extends State<HomeScreen> {
         padding: const EdgeInsets.all(20),
         children: [
           Text(
-            'Welcome${widget.user.email != null ? ', ${widget.user.email}' : ''}',
+            widget.user.isAnonymous
+                ? 'Welcome, Guest'
+                : 'Welcome${widget.user.email != null ? ', ${widget.user.email}' : ''}',
             style: const TextStyle(color: Colors.white, fontSize: 18),
           ),
           if (_bankroll != null) ...[

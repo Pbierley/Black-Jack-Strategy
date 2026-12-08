@@ -3,11 +3,33 @@ class TrainingStats {
     this.handsPlayed = 0,
     this.hintsUsed = 0,
     this.insuranceDecisions = 0,
+    this.bookCorrectDecisions = 0,
+    this.bookTotalDecisions = 0,
+    this.handsWithDeviation = 0,
+    this.deviationWins = 0,
   });
 
   final int handsPlayed;
   final int hintsUsed;
   final int insuranceDecisions;
+  final int bookCorrectDecisions;
+  final int bookTotalDecisions;
+  /// Hands where the player made at least one off-book decision.
+  final int handsWithDeviation;
+  /// Those deviation hands that still won.
+  final int deviationWins;
+
+  double get bookAccuracy =>
+      bookTotalDecisions == 0 ? 0 : bookCorrectDecisions / bookTotalDecisions;
+
+  double get deviationSuccessRate =>
+      handsWithDeviation == 0 ? 0 : deviationWins / handsWithDeviation;
+
+  String get bookAccuracyFraction =>
+      '$bookCorrectDecisions/$bookTotalDecisions';
+
+  String get deviationSuccessFraction =>
+      '$deviationWins/$handsWithDeviation';
 
   factory TrainingStats.fromMap(Map<String, dynamic>? map) {
     if (map == null) return const TrainingStats();
@@ -15,6 +37,10 @@ class TrainingStats {
       handsPlayed: (map['handsPlayed'] as num?)?.toInt() ?? 0,
       hintsUsed: (map['hintsUsed'] as num?)?.toInt() ?? 0,
       insuranceDecisions: (map['insuranceDecisions'] as num?)?.toInt() ?? 0,
+      bookCorrectDecisions: (map['bookCorrectDecisions'] as num?)?.toInt() ?? 0,
+      bookTotalDecisions: (map['bookTotalDecisions'] as num?)?.toInt() ?? 0,
+      handsWithDeviation: (map['handsWithDeviation'] as num?)?.toInt() ?? 0,
+      deviationWins: (map['deviationWins'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -22,19 +48,11 @@ class TrainingStats {
     'handsPlayed': handsPlayed,
     'hintsUsed': hintsUsed,
     'insuranceDecisions': insuranceDecisions,
+    'bookCorrectDecisions': bookCorrectDecisions,
+    'bookTotalDecisions': bookTotalDecisions,
+    'handsWithDeviation': handsWithDeviation,
+    'deviationWins': deviationWins,
   };
-
-  TrainingStats copyWith({
-    int? handsPlayed,
-    int? hintsUsed,
-    int? insuranceDecisions,
-  }) {
-    return TrainingStats(
-      handsPlayed: handsPlayed ?? this.handsPlayed,
-      hintsUsed: hintsUsed ?? this.hintsUsed,
-      insuranceDecisions: insuranceDecisions ?? this.insuranceDecisions,
-    );
-  }
 }
 
 class UserProfile {
@@ -45,6 +63,7 @@ class UserProfile {
     required this.createdAt,
     this.bankroll = 100,
     this.trainingStats = const TrainingStats(),
+    this.isGuest = false,
   });
 
   final String uid;
@@ -53,6 +72,7 @@ class UserProfile {
   final DateTime createdAt;
   final double bankroll;
   final TrainingStats trainingStats;
+  final bool isGuest;
 
   factory UserProfile.fromMap(String uid, Map<String, dynamic> map) {
     return UserProfile(
@@ -65,6 +85,7 @@ class UserProfile {
       trainingStats: TrainingStats.fromMap(
         map['trainingStats'] as Map<String, dynamic>?,
       ),
+      isGuest: map['isGuest'] as bool? ?? false,
     );
   }
 
@@ -74,6 +95,7 @@ class UserProfile {
     'createdAt': createdAt.toIso8601String(),
     'bankroll': bankroll,
     'trainingStats': trainingStats.toMap(),
+    'isGuest': isGuest,
   };
 }
 
